@@ -1,0 +1,36 @@
+{
+  "assets": [
+    {
+      "asset_id": "kenney.space_kit.astronaut_a",
+      "name": "SM_Character_AstronautA",
+      "category": "Character",
+      "family": "Kenney Space Kit",
+      "source": "ArtPipeline/Source/KenneySpaceKit/astronautA.fbx",
+      "license": "CC0-1.0",
+      "dimensions_m_xyz_unity": [0.483184, 0.793184, 0.330000],
+      "source_tris": 296,
+      "exported_tris_by_lod": { "LOD0": 296 },
+      "materials_dir": "Assets/_SpaceMission/Art/Materials",
+      "materials": [
+        "Kenney_SpaceKit_dark",
+        "Kenney_SpaceKit_metal",
+        "Kenney_SpaceKit_metalDark",
+        "Kenney_SpaceKit_metalRed",
+        "Kenney_SpaceKit_rock",
+        "Kenney_SpaceKit_rockDark",
+        "Kenney_SpaceKit_skin"
+      ],
+      "textures": [],
+      "pivot": "Корень на уровне подошв по центральной линии; Unity Y вверх, лицо обращено к +Z",
+      "sockets": [],
+      "rig": null,
+      "animations": [],
+      "blend_path": "ArtPipeline/Blender/SM_Character_AstronautA.blend",
+      "export_fbx_path": "ArtPipeline/Export/SM_Character_AstronautA.fbx",
+      "unity_fbx_path": "Assets/_SpaceMission/Art/Models/SM_Character_AstronautA.fbx",
+      "prefab_path": "Assets/_SpaceMission/Prefabs/SM_Character_AstronautA.prefab",
+      "validation_scene": "Assets/_SpaceMission/Scenes/AssetValidation.unity",
+      "validation": { "blender_roundtrip": "PASS", "unity_editor": "PASS", "android_arcore": "NOT RUN" }
+    }
+  ]
+}

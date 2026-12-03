@@ -1,0 +1,33 @@
+{
+  "scope": "Space Mission",
+  "assets": [
+    {
+      "asset_id": "kenney.space_kit.astronaut_a",
+      "category": "Character",
+      "family": "Kenney Space Kit",
+      "source_path": "ArtPipeline/Source/KenneySpaceKit/astronautA.fbx",
+      "author": "Kenney",
+      "source": "https://kenney.nl/assets/space-kit",
+      "license": "CC0-1.0",
+      "purpose": "Статичный космонавт для проверки импорта и использования в сценах",
+      "priority": "current",
+      "status": "validated_in_unity_editor",
+      "source_tris": 296,
+      "material_count": 7,
+      "textures": [],
+      "dimensions_m_xyz_unity": [0.483184, 0.793184, 0.330000],
+      "rig": null,
+      "animations": [],
+      "uv": "map1 на каждом из шести мешей",
+      "dependencies": [],
+      "required_actions": ["Проверить на Android при включении модели в AR-сцену"]
+    }
+  ],
+  "pending_requirements": [
+    { "purpose": "Сборка станции", "candidate": "Корпус и совместимый стыкуемый модуль", "priority": "pilot", "status": "source_needed" },
+    { "purpose": "Питание", "candidate": "Солнечная панель с шарниром", "priority": "scenario", "status": "confirm_scope" },
+    { "purpose": "Связь", "candidate": "Антенна с подвижной частью", "priority": "scenario", "status": "confirm_scope" },
+    { "purpose": "Диагностика", "candidate": "Прибор и сменный блок", "priority": "scenario", "status": "confirm_scope" },
+    { "purpose": "Стыковка", "candidate": "Корабль и совместимый порт станции", "priority": "scenario", "status": "confirm_scope" }
+  ]
+}
