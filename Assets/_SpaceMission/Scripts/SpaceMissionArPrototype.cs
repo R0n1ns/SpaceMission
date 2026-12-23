@@ -23,6 +23,8 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
     ARRaycastManager raycasts;
     Text status;
     Text count;
+    Text objective;
+    bool previewStation;
     Font font;
     int selected;
     int rotation;
@@ -48,12 +50,14 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         safe.anchorMax = area.max / new Vector2(Screen.width, Screen.height);
         safe.offsetMin = safe.offsetMax = Vector2.zero;
 
-        var header = Dock(safe, "Mission", true, 94);
-        Label(header, "SPACE MISSION", 22, TextAnchor.MiddleLeft, 0, 0.52f, 0.75f, 1);
-        count = Label(header, "", 16, TextAnchor.MiddleRight, 0.75f, 0.52f, 1, 1);
-        status = Label(header, "", 16, TextAnchor.MiddleLeft, 0, 0, 1, 0.52f);
-        status.text = "Наведите камеру на пол или стол.";
-        UpdateCount();
+        var header = Dock(safe, "Mission", true, 148);
+        Label(header, "SPACE MISSION", 22, TextAnchor.MiddleLeft, 0, 0.67f, 0.72f, 1);
+        AddButton(header, "Заново", 0.72f, 1, 0.67f, 1, Restart);
+        objective = Label(header, "", 16, TextAnchor.MiddleLeft, 0, 0.34f, 0.85f, 0.67f);
+        count = Label(header, "", 16, TextAnchor.MiddleRight, 0.85f, 0.34f, 1, 0.67f);
+        status = Label(header, "", 16, TextAnchor.MiddleLeft, 0, 0, 1, 0.34f);
+        status.text = "Наведите прицел на пол или стол.";
+        UpdateMission();
 
         var controls = Dock(safe, "Module Controls", false, 132);
         for (int i = 0; i < ModuleNames.Length; i++)
@@ -89,6 +93,12 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
     void Place(bool preview)
     {
+        if (placed.Count > 0 && preview != previewStation)
+        {
+            status.text = "Начните заново, чтобы сменить режим размещения.";
+            return;
+        }
+
         if (placed.Count == 0 && selected != 0)
         {
             status.text = "Сначала разместите платформу.";
@@ -133,6 +143,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         if (placed.Count == 0)
         {
             stationOrigin = position;
+            previewStation = preview;
         }
         else
         {
@@ -163,7 +174,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         occupied.Add(cell);
         placed.Add((root, cell, selected));
         status.text = preview ? "Модуль размещён в режиме пробы." : "Модуль размещён.";
-        UpdateCount();
+        UpdateMission();
     }
 
     bool HasNeighbor(Vector2Int cell)
@@ -192,10 +203,40 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         occupied.Remove(placed[last].Cell);
         placed.RemoveAt(last);
         status.text = "Последний модуль убран.";
-        UpdateCount();
+        UpdateMission();
     }
 
-    void UpdateCount() => count.text = placed.Count.ToString();
+    void Restart()
+    {
+        foreach (var entry in placed)
+            Destroy(entry.Object);
+        placed.Clear();
+        occupied.Clear();
+        rotation = 0;
+        Select(0);
+        status.text = "Миссия начата заново.";
+        UpdateMission();
+    }
+
+    void UpdateMission()
+    {
+        int installed = 0;
+        foreach (var entry in placed)
+            installed |= 1 << entry.Module;
+
+        int complete = 0;
+        for (int i = 0; i < ModuleNames.Length; i++)
+            if ((installed & (1 << i)) != 0)
+                complete++;
+
+        count.text = $"{complete}/{ModuleNames.Length}";
+        if (complete == ModuleNames.Length)
+            objective.text = "Миссия выполнена. Станция готова.";
+        else if (complete == 0)
+            objective.text = "Разместите платформу.";
+        else
+            objective.text = "Установите оба коридора и антенну.";
+    }
 
     static RectTransform Element(string name, Transform parent)
     {
