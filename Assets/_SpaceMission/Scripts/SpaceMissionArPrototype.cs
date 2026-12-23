@@ -12,8 +12,14 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
     static readonly Color Accent = new(0.15f, 0.39f, 0.54f);
 
     readonly List<ARRaycastHit> hits = new();
-    readonly List<GameObject> placed = new();
+    const float CellSize = 0.34f;
+    static readonly Vector2Int[] Neighbors =
+        { Vector2Int.right, Vector2Int.left, Vector2Int.up, Vector2Int.down };
+
+    readonly List<(GameObject Object, Vector2Int Cell, int Module)> placed = new();
+    readonly HashSet<Vector2Int> occupied = new();
     readonly List<Button> selectors = new();
+    Vector3 stationOrigin;
     ARRaycastManager raycasts;
     Text status;
     Text count;
@@ -83,6 +89,12 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
     void Place(bool preview)
     {
+        if (placed.Count == 0 && selected != 0)
+        {
+            status.text = "Сначала разместите платформу.";
+            return;
+        }
+
         if (selected >= modules.Length || modules[selected] == null)
         {
             status.text = "Модель модуля не найдена.";
@@ -117,6 +129,24 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
             position = hits[0].pose.position;
         }
 
+        var cell = Vector2Int.zero;
+        if (placed.Count == 0)
+        {
+            stationOrigin = position;
+        }
+        else
+        {
+            cell = preview ? NextFreeCell() : new Vector2Int(
+                Mathf.RoundToInt((position.x - stationOrigin.x) / CellSize),
+                Mathf.RoundToInt((position.z - stationOrigin.z) / CellSize));
+            if (occupied.Contains(cell) || !HasNeighbor(cell) ||
+                (!preview && Mathf.Abs(position.y - stationOrigin.y) > 0.08f))
+            {
+                status.text = "Выберите свободное место рядом со станцией на той же поверхности.";
+                return;
+            }
+        }
+
         var root = new GameObject(ModuleNames[selected]);
         var model = Instantiate(modules[selected], root.transform);
         var renderers = model.GetComponentsInChildren<Renderer>();
@@ -125,13 +155,32 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
             bounds.Encapsulate(renderer.bounds);
 
         // Align the bottom of every module with the placement point.
-        float scale = 0.36f / Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
+        float scale = CellSize * 0.92f / Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
         model.transform.localScale *= scale;
         model.transform.localPosition -= new Vector3(bounds.center.x, bounds.min.y, bounds.center.z) * scale;
+        position = stationOrigin + new Vector3(cell.x, 0, cell.y) * CellSize;
         root.transform.SetPositionAndRotation(position, Quaternion.Euler(0, rotation, 0));
-        placed.Add(root);
+        occupied.Add(cell);
+        placed.Add((root, cell, selected));
         status.text = preview ? "Модуль размещён в режиме пробы." : "Модуль размещён.";
         UpdateCount();
+    }
+
+    bool HasNeighbor(Vector2Int cell)
+    {
+        foreach (var direction in Neighbors)
+            if (occupied.Contains(cell + direction))
+                return true;
+        return false;
+    }
+
+    Vector2Int NextFreeCell()
+    {
+        foreach (var entry in placed)
+            foreach (var direction in Neighbors)
+                if (!occupied.Contains(entry.Cell + direction))
+                    return entry.Cell + direction;
+        throw new System.InvalidOperationException("No free cell beside the station.");
     }
 
     void Undo()
@@ -139,7 +188,8 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         if (placed.Count == 0)
             return;
         int last = placed.Count - 1;
-        Destroy(placed[last]);
+        Destroy(placed[last].Object);
+        occupied.Remove(placed[last].Cell);
         placed.RemoveAt(last);
         status.text = "Последний модуль убран.";
         UpdateCount();
