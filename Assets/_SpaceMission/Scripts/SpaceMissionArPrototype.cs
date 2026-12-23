@@ -1,0 +1,205 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.UI;
+using UnityEngine.XR.ARFoundation;
+using UnityEngine.XR.ARSubsystems;
+
+public sealed class SpaceMissionArPrototype : MonoBehaviour
+{
+    [SerializeField] GameObject[] modules = System.Array.Empty<GameObject>();
+    static readonly string[] ModuleNames = { "Платформа", "Коридор", "Угол", "Антенна" };
+    static readonly Color Panel = new(0.055f, 0.085f, 0.14f, 0.96f);
+    static readonly Color Accent = new(0.15f, 0.39f, 0.54f);
+
+    readonly List<ARRaycastHit> hits = new();
+    readonly List<GameObject> placed = new();
+    readonly List<Button> selectors = new();
+    ARRaycastManager raycasts;
+    Text status;
+    Text count;
+    Font font;
+    int selected;
+    int rotation;
+
+    void Start()
+    {
+        raycasts = FindAnyObjectByType<ARRaycastManager>();
+        font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+
+        var ui = new GameObject("Space Mission HUD", typeof(RectTransform), typeof(Canvas),
+            typeof(CanvasScaler), typeof(GraphicRaycaster));
+        ui.transform.SetParent(transform, false);
+        var canvas = ui.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        var scaler = ui.GetComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(480, 800);
+        scaler.matchWidthOrHeight = Screen.width > Screen.height ? 1f : 0f;
+
+        var safe = Element("Safe Area", ui.transform);
+        var area = Screen.safeArea;
+        safe.anchorMin = area.min / new Vector2(Screen.width, Screen.height);
+        safe.anchorMax = area.max / new Vector2(Screen.width, Screen.height);
+        safe.offsetMin = safe.offsetMax = Vector2.zero;
+
+        var header = Dock(safe, "Mission", true, 94);
+        Label(header, "SPACE MISSION", 22, TextAnchor.MiddleLeft, 0, 0.52f, 0.75f, 1);
+        count = Label(header, "", 16, TextAnchor.MiddleRight, 0.75f, 0.52f, 1, 1);
+        status = Label(header, "", 16, TextAnchor.MiddleLeft, 0, 0, 1, 0.52f);
+        status.text = "Наведите камеру на пол или стол.";
+        UpdateCount();
+
+        var controls = Dock(safe, "Module Controls", false, 132);
+        for (int i = 0; i < ModuleNames.Length; i++)
+        {
+            int index = i;
+            selectors.Add(AddButton(controls, ModuleNames[i], i * 0.25f, (i + 1) * 0.25f,
+                0.5f, 1, () => Select(index)));
+        }
+        AddButton(controls, "Повернуть", 0, 0.27f, 0, 0.5f, Rotate);
+        AddButton(controls, "Разместить", 0.27f, 0.73f, 0, 0.5f, () => Place(false))
+            .GetComponent<Image>().color = Accent;
+        AddButton(controls, "Убрать", 0.73f, 1, 0, 0.5f, Undo);
+
+        Label((RectTransform)ui.transform, "+", 34, TextAnchor.MiddleCenter, 0.43f, 0.43f, 0.57f, 0.57f);
+#if UNITY_EDITOR
+        AddButton(safe, "Проба без AR", 0.28f, 0.72f, 0.22f, 0.30f, () => Place(true));
+#endif
+        Select(0);
+    }
+
+    void Select(int index)
+    {
+        selected = index;
+        for (int i = 0; i < selectors.Count; i++)
+            selectors[i].GetComponent<Image>().color = i == selected ? Accent : Panel;
+    }
+
+    void Rotate()
+    {
+        rotation = (rotation + 90) % 360;
+        status.text = $"Угол следующего модуля: {rotation}°";
+    }
+
+    void Place(bool preview)
+    {
+        if (selected >= modules.Length || modules[selected] == null)
+        {
+            status.text = "Модель модуля не найдена.";
+            return;
+        }
+
+        Vector3 position;
+        if (preview)
+        {
+            var camera = Camera.main;
+            if (camera == null)
+                return;
+            position = camera.ViewportToWorldPoint(new Vector3(0.5f, 0.42f, 1.2f));
+        }
+        else
+        {
+            if (ARSession.state != ARSessionState.SessionTracking || raycasts == null ||
+                !raycasts.Raycast(new Vector2(Screen.width, Screen.height) * 0.5f, hits,
+                    TrackableType.PlaneWithinPolygon))
+            {
+                status.text = "Поверхность не найдена. Медленно двигайте камерой.";
+                return;
+            }
+
+            var plane = hits[0].trackable as ARPlane;
+            if (plane != null && plane.alignment != PlaneAlignment.HorizontalUp)
+            {
+                status.text = "Наведите прицел на пол или стол.";
+                return;
+            }
+
+            position = hits[0].pose.position;
+        }
+
+        var root = new GameObject(ModuleNames[selected]);
+        var model = Instantiate(modules[selected], root.transform);
+        var renderers = model.GetComponentsInChildren<Renderer>();
+        var bounds = renderers[0].bounds;
+        foreach (var renderer in renderers)
+            bounds.Encapsulate(renderer.bounds);
+
+        // Align the bottom of every module with the placement point.
+        float scale = 0.36f / Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
+        model.transform.localScale *= scale;
+        model.transform.localPosition -= new Vector3(bounds.center.x, bounds.min.y, bounds.center.z) * scale;
+        root.transform.SetPositionAndRotation(position, Quaternion.Euler(0, rotation, 0));
+        placed.Add(root);
+        status.text = preview ? "Модуль размещён в режиме пробы." : "Модуль размещён.";
+        UpdateCount();
+    }
+
+    void Undo()
+    {
+        if (placed.Count == 0)
+            return;
+        int last = placed.Count - 1;
+        Destroy(placed[last]);
+        placed.RemoveAt(last);
+        status.text = "Последний модуль убран.";
+        UpdateCount();
+    }
+
+    void UpdateCount() => count.text = placed.Count.ToString();
+
+    static RectTransform Element(string name, Transform parent)
+    {
+        var rect = new GameObject(name, typeof(RectTransform)).GetComponent<RectTransform>();
+        rect.SetParent(parent, false);
+        return rect;
+    }
+
+    static RectTransform Dock(RectTransform parent, string name, bool top, float height)
+    {
+        var rect = Element(name, parent);
+        float edge = top ? 1 : 0;
+        rect.anchorMin = new Vector2(0, edge);
+        rect.anchorMax = new Vector2(1, edge);
+        rect.offsetMin = new Vector2(12, top ? -height - 12 : 12);
+        rect.offsetMax = new Vector2(-12, top ? -12 : height + 12);
+        rect.gameObject.AddComponent<Image>().color = Panel;
+        return rect;
+    }
+
+    static void Fit(RectTransform rect, float left, float bottom, float right, float top, float margin)
+    {
+        rect.anchorMin = new Vector2(left, bottom);
+        rect.anchorMax = new Vector2(right, top);
+        rect.offsetMin = Vector2.one * margin;
+        rect.offsetMax = -Vector2.one * margin;
+    }
+
+    Text Label(RectTransform parent, string value, int size, TextAnchor alignment,
+        float left, float bottom, float right, float top)
+    {
+        var rect = Element("Label", parent);
+        Fit(rect, left, bottom, right, top, 8);
+        var text = rect.gameObject.AddComponent<Text>();
+        text.font = font;
+        text.text = value;
+        text.fontSize = size;
+        text.alignment = alignment;
+        text.color = Color.white;
+        text.raycastTarget = false;
+        return text;
+    }
+
+    Button AddButton(RectTransform parent, string title, float left, float right, float bottom,
+        float top, UnityEngine.Events.UnityAction action)
+    {
+        var rect = Element(title, parent);
+        Fit(rect, left, bottom, right, top, 4);
+        var image = rect.gameObject.AddComponent<Image>();
+        image.color = Panel;
+        var button = rect.gameObject.AddComponent<Button>();
+        button.targetGraphic = image;
+        button.onClick.AddListener(action);
+        Label(rect, title, 15, TextAnchor.MiddleCenter, 0, 0, 1, 1);
+        return button;
+    }
+}
