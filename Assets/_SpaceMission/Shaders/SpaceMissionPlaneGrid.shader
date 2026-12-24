@@ -2,6 +2,7 @@ Shader "SpaceMission/PlaneGrid"
 {
     Properties
     {
+        _GhostColor ("Module Preview", Color) = (0,0,0,0)
         _FillColor ("Fill Color", Color) = (0.20, 0.62, 0.92, 0.03)
         _LineColor ("Line Color", Color) = (0.42, 0.86, 1.0, 0.30)
         _GridSize ("Grid Size (m)", Float) = 0.25
@@ -40,6 +41,7 @@ Shader "SpaceMission/PlaneGrid"
             };
 
             float4 _MissionTarget;
+            fixed4 _GhostColor;
             fixed4 _FillColor;
             fixed4 _LineColor;
             float _GridSize;
@@ -59,6 +61,11 @@ Shader "SpaceMission/PlaneGrid"
 
             fixed4 frag (v2f i) : SV_Target
             {
+                if (_GhostColor.a > 0.0)
+                {
+                    float light = 0.56 + 0.44 * saturate(dot(normalize(i.worldNormal), float3(0.36, 0.8, 0.48)));
+                    return fixed4(_GhostColor.rgb * light, _GhostColor.a);
+                }
                 float up = step(_MinNormalY, normalize(i.worldNormal).y);
                 float dist = distance(i.worldPos, _WorldSpaceCameraPos);
                 float fade = (1.0 - smoothstep(_FadeStart, _FadeEnd, dist)) * up;

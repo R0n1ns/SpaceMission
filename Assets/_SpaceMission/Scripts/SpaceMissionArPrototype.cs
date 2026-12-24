@@ -57,7 +57,65 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
     Quaternion stationRotation => anchor ? Quaternion.Euler(0, anchor.transform.eulerAngles.y, 0) : Quaternion.identity;
     static readonly int Target = Shader.PropertyToID("_MissionTarget");
 
-    void OnDisable() => Shader.SetGlobalVector(Target, Vector4.zero);
+    // Adapted from SunnyValleyStudio PreviewSystem.cs (MIT, ThirdParty/Placement).
+    GameObject previewObject;
+    Material previewMaterialInstance;
+    int previewModule = -1;
+    Vector3 surfacePoint;
+
+    void OnDisable()
+    {
+        Shader.SetGlobalVector(Target, Vector4.zero);
+        if (previewObject) previewObject.SetActive(false);
+        dragging = false;
+    }
+
+    void OnDestroy()
+    {
+        if (previewObject) Destroy(previewObject);
+        if (previewMaterialInstance) Destroy(previewMaterialInstance);
+        ReleaseStation();
+    }
+
+    void UpdatePreview(AimInfo aim)
+    {
+        if (!targetPlane || selected >= modules.Length || !modules[selected])
+        {
+            if (previewObject) previewObject.SetActive(false);
+            return;
+        }
+
+        if (!previewMaterialInstance)
+        {
+            var mesh = targetPlane.GetComponent<MeshRenderer>();
+            if (!mesh || !mesh.sharedMaterial) return;
+            previewMaterialInstance = new Material(mesh.sharedMaterial);
+            previewMaterialInstance.renderQueue = 3010;
+        }
+
+        if (!previewObject || previewModule != selected)
+        {
+            if (previewObject) Destroy(previewObject);
+            if (!TryCreateModule(Vector3.zero, default, out previewObject)) return;
+            previewModule = selected;
+            foreach (var collider in previewObject.GetComponentsInChildren<Collider>())
+                collider.enabled = false;
+            foreach (var renderer in previewObject.GetComponentsInChildren<Renderer>())
+            {
+                var materials = renderer.sharedMaterials;
+                for (int i = 0; i < materials.Length; i++) materials[i] = previewMaterialInstance;
+                renderer.sharedMaterials = materials;
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+        }
+
+        previewObject.SetActive(true);
+        var position = aim.Valid ? aim.Position : surfacePoint;
+        previewObject.transform.SetPositionAndRotation(position + Vector3.up * 0.006f,
+            stationRotation * Quaternion.Euler(0, rotation, 0));
+        previewMaterialInstance.SetColor("_GhostColor", aim.Valid
+            ? new Color(0.1f, 1f, 0.55f, 0.42f) : new Color(1f, 0.12f, 0.08f, 0.48f));
+    }
     ARRaycastManager raycasts;
     ARPlaneManager planes;
     Text status;
@@ -197,10 +255,12 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         LogArState();
         ReadPlacementTouch();
 
+        targetPlane = null;
         AimInfo aim = previewStation
             ? AimInfo.Blocked("Режим пробы: выберите модуль и нажмите «Разместить».", AimTone.Neutral)
             : EvaluateAim(false);
 
+        UpdatePreview(aim);
         Shader.SetGlobalVector(Target, aim.Valid
             ? new Vector4(aim.Position.x, aim.Position.y, aim.Position.z, CellSize * 0.46f)
             : Vector4.zero);
@@ -367,7 +427,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
             {
                 if (hit.trackable is not ARPlane plane || !Usable(plane)) continue;
                 targetPlane = plane;
-                point = hit.pose.position;
+                surfacePoint = point = hit.pose.position;
                 break;
             }
         }
