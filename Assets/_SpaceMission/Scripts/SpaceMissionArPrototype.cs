@@ -133,6 +133,22 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         Select(0);
     }
 
+    void LateUpdate()
+    {
+        if (!view || !anchor || anchor.trackingState != TrackingState.Tracking ||
+            ARSession.state != ARSessionState.SessionTracking) return;
+
+        // Scale around the base of each module. 0.92 * 1.08 still fits one cell.
+        foreach (var entry in placed)
+        {
+            if (!entry.Object) continue;
+            var root = entry.Object.transform;
+            float distance = Vector3.Distance(view.transform.position, root.position);
+            float proximity = Mathf.InverseLerp(1.5f, 0.35f, distance);
+            root.localScale = Vector3.one * Mathf.SmoothStep(1f, 1.08f, proximity);
+        }
+    }
+
     void Update()
     {
         UpdateSafeArea();
