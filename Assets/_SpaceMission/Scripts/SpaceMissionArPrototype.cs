@@ -6,13 +6,42 @@ using UnityEngine.XR.ARSubsystems;
 
 public sealed class SpaceMissionArPrototype : MonoBehaviour
 {
+    enum AimTone { Neutral, Good, Warning }
+
+    struct AimInfo
+    {
+        public bool Valid;
+        public Vector3 Position;
+        public Vector2Int Cell;
+        public string Hint;
+        public AimTone Tone;
+
+        public static AimInfo Blocked(string hint, AimTone tone)
+        {
+            return new AimInfo { Hint = hint, Tone = tone };
+        }
+
+        public static AimInfo Ready(Vector3 position, Vector2Int cell, string hint)
+        {
+            return new AimInfo
+            {
+                Valid = true, Position = position, Cell = cell, Hint = hint, Tone = AimTone.Good
+            };
+        }
+    }
+
     [SerializeField] GameObject[] modules = System.Array.Empty<GameObject>();
     static readonly string[] ModuleNames = { "Платформа", "Коридор", "Угол", "Антенна" };
     static readonly Color Panel = new(0.055f, 0.085f, 0.14f, 0.96f);
     static readonly Color Accent = new(0.15f, 0.39f, 0.54f);
+    static readonly Color GoodTint = new(0.35f, 0.95f, 0.55f, 1f);
+    static readonly Color WarningTint = new(1f, 0.58f, 0.38f, 1f);
 
     readonly List<ARRaycastHit> hits = new();
     const float CellSize = 0.34f;
+    const float SameSurfaceTolerance = 0.08f;
+    const float SnapTolerance = CellSize * 0.75f;
+    const float MessageHold = 1.8f;
     static readonly Vector2Int[] Neighbors =
         { Vector2Int.right, Vector2Int.left, Vector2Int.up, Vector2Int.down };
 
@@ -21,17 +50,27 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
     readonly List<Button> selectors = new();
     Vector3 stationOrigin;
     ARRaycastManager raycasts;
+    ARPlaneManager planes;
     Text status;
     Text count;
     Text objective;
+    Text crosshair;
+    RectTransform safe;
+    CanvasScaler scaler;
+    Rect lastSafeArea;
+    Vector2Int lastScreenSize;
     bool previewStation;
     Font font;
     int selected;
     int rotation;
+    float statusHoldUntil = -1f;
+    ARSessionState lastLoggedState = (ARSessionState)(-1);
+    int lastLoggedPlaneCount = -1;
 
     void Start()
     {
         raycasts = FindAnyObjectByType<ARRaycastManager>();
+        planes = FindAnyObjectByType<ARPlaneManager>();
         font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
 
         var ui = new GameObject("Space Mission HUD", typeof(RectTransform), typeof(Canvas),
@@ -39,16 +78,12 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         ui.transform.SetParent(transform, false);
         var canvas = ui.GetComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        var scaler = ui.GetComponent<CanvasScaler>();
+        scaler = ui.GetComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
         scaler.referenceResolution = new Vector2(480, 800);
-        scaler.matchWidthOrHeight = Screen.width > Screen.height ? 1f : 0f;
 
-        var safe = Element("Safe Area", ui.transform);
-        var area = Screen.safeArea;
-        safe.anchorMin = area.min / new Vector2(Screen.width, Screen.height);
-        safe.anchorMax = area.max / new Vector2(Screen.width, Screen.height);
-        safe.offsetMin = safe.offsetMax = Vector2.zero;
+        safe = Element("Safe Area", ui.transform);
+        UpdateSafeArea(true);
 
         var header = Dock(safe, "Mission", true, 148);
         Label(header, "SPACE MISSION", 22, TextAnchor.MiddleLeft, 0, 0.67f, 0.72f, 1);
@@ -71,11 +106,67 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
             .GetComponent<Image>().color = Accent;
         AddButton(controls, "Убрать", 0.73f, 1, 0, 0.5f, Undo);
 
-        Label((RectTransform)ui.transform, "+", 34, TextAnchor.MiddleCenter, 0.43f, 0.43f, 0.57f, 0.57f);
+        Label((RectTransform)ui.transform, "+", 44, TextAnchor.MiddleCenter, 0.43f, 0.43f, 0.57f, 0.57f)
+            .color = new Color(0, 0, 0, 0.55f);
+        crosshair = Label((RectTransform)ui.transform, "+", 34, TextAnchor.MiddleCenter,
+            0.43f, 0.43f, 0.57f, 0.57f);
 #if UNITY_EDITOR
         AddButton(safe, "Проба без AR", 0.28f, 0.72f, 0.22f, 0.30f, () => Place(true));
 #endif
         Select(0);
+    }
+
+    void Update()
+    {
+        UpdateSafeArea();
+        LogArState();
+
+        AimInfo aim = previewStation
+            ? AimInfo.Blocked("Режим пробы: выберите модуль и нажмите «Разместить».", AimTone.Neutral)
+            : EvaluateAim(false);
+
+        if (crosshair != null)
+        {
+            crosshair.color = aim.Tone == AimTone.Good ? GoodTint
+                : aim.Tone == AimTone.Warning ? WarningTint : Color.white;
+            float pulse = aim.Valid ? 1f + 0.08f * Mathf.Sin(Time.unscaledTime * 7f) : 1f;
+            crosshair.rectTransform.localScale = new Vector3(pulse, pulse, 1f);
+        }
+
+        if (Time.unscaledTime >= statusHoldUntil && status.text != aim.Hint)
+            status.text = aim.Hint;
+    }
+
+    void LogArState()
+    {
+        var state = ARSession.state;
+        int planeCount = planes != null ? planes.trackables.count : -1;
+        if (state == lastLoggedState && planeCount == lastLoggedPlaneCount)
+            return;
+        lastLoggedState = state;
+        lastLoggedPlaneCount = planeCount;
+        Debug.Log($"[SpaceMission] AR state={state}, planes={planeCount}, reason={ARSession.notTrackingReason}");
+    }
+
+    void UpdateSafeArea(bool force = false)
+    {
+        if (safe == null)
+            return;
+        var size = new Vector2Int(Screen.width, Screen.height);
+        var area = Screen.safeArea;
+        float match = size.x > size.y ? 1f : 0f;
+        bool scaleChanged = scaler != null && !Mathf.Approximately(scaler.matchWidthOrHeight, match);
+        if (!force && size == lastScreenSize && area == lastSafeArea && !scaleChanged)
+            return;
+        if (size.x <= 0 || size.y <= 0)
+            return;
+        lastScreenSize = size;
+        lastSafeArea = area;
+        if (scaler != null)
+            scaler.matchWidthOrHeight = match;
+        safe.anchorMin = area.min / new Vector2(size.x, size.y);
+        safe.anchorMax = area.max / new Vector2(size.x, size.y);
+        safe.offsetMin = safe.offsetMax = Vector2.zero;
     }
 
     void Select(int index)
@@ -88,93 +179,217 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
     void Rotate()
     {
         rotation = (rotation + 90) % 360;
-        status.text = $"Угол следующего модуля: {rotation}°";
+        ShowStatus($"Угол следующего модуля: {rotation}°");
+    }
+
+    void ShowStatus(string message, float hold = MessageHold)
+    {
+        status.text = message;
+        statusHoldUntil = Time.unscaledTime + hold;
     }
 
     void Place(bool preview)
     {
         if (placed.Count > 0 && preview != previewStation)
         {
-            status.text = "Начните заново, чтобы сменить режим размещения.";
+            ShowStatus("Начните заново, чтобы сменить режим размещения.");
             return;
         }
 
         if (placed.Count == 0 && selected != 0)
         {
-            status.text = "Сначала разместите платформу.";
+            ShowStatus("Сначала разместите платформу.");
             return;
         }
 
         if (selected >= modules.Length || modules[selected] == null)
         {
-            status.text = "Модель модуля не найдена.";
+            ShowStatus("Модель модуля не найдена.");
             return;
         }
 
-        Vector3 position;
-        if (preview)
+        AimInfo aim = EvaluateAim(preview);
+        if (!aim.Valid)
         {
-            var camera = Camera.main;
-            if (camera == null)
-                return;
-            position = camera.ViewportToWorldPoint(new Vector3(0.5f, 0.42f, 1.2f));
-        }
-        else
-        {
-            if (ARSession.state != ARSessionState.SessionTracking || raycasts == null ||
-                !raycasts.Raycast(new Vector2(Screen.width, Screen.height) * 0.5f, hits,
-                    TrackableType.PlaneWithinPolygon))
-            {
-                status.text = "Поверхность не найдена. Медленно двигайте камерой.";
-                return;
-            }
-
-            var plane = hits[0].trackable as ARPlane;
-            if (plane != null && plane.alignment != PlaneAlignment.HorizontalUp)
-            {
-                status.text = "Наведите прицел на пол или стол.";
-                return;
-            }
-
-            position = hits[0].pose.position;
+            ShowStatus(aim.Hint, 1.2f);
+            return;
         }
 
-        var cell = Vector2Int.zero;
+        if (!TryCreateModule(aim.Position, aim.Cell, out var root))
+        {
+            ShowStatus("Не удалось создать модуль.");
+            return;
+        }
+
         if (placed.Count == 0)
         {
-            stationOrigin = position;
+            stationOrigin = aim.Position;
             previewStation = preview;
         }
-        else
+
+        occupied.Add(aim.Cell);
+        placed.Add((root, aim.Cell, selected));
+        ShowStatus(preview ? "Модуль размещён в режиме пробы." : "Модуль размещён.");
+        UpdateMission();
+    }
+
+    AimInfo EvaluateAim(bool preview)
+    {
+        if (preview)
         {
-            cell = preview ? NextFreeCell() : new Vector2Int(
-                Mathf.RoundToInt((position.x - stationOrigin.x) / CellSize),
-                Mathf.RoundToInt((position.z - stationOrigin.z) / CellSize));
-            if (occupied.Contains(cell) || !HasNeighbor(cell) ||
-                (!preview && Mathf.Abs(position.y - stationOrigin.y) > 0.08f))
+            if (placed.Count == 0)
             {
-                status.text = "Выберите свободное место рядом со станцией на той же поверхности.";
-                return;
+                var camera = Camera.main;
+                if (camera == null)
+                    return AimInfo.Blocked("Камера не найдена.", AimTone.Warning);
+                return AimInfo.Ready(camera.ViewportToWorldPoint(new Vector3(0.5f, 0.42f, 1.2f)),
+                    Vector2Int.zero, "Режим пробы: нажмите «Разместить».");
+            }
+
+            var next = NextFreeCell();
+            return AimInfo.Ready(CellPosition(next), next, "Режим пробы: нажмите «Разместить».");
+        }
+
+        var state = ARSession.state;
+        if (state != ARSessionState.SessionTracking)
+            return AimInfo.Blocked(SessionHint(state), AimTone.Neutral);
+
+        if (raycasts == null)
+            return AimInfo.Blocked("В сцене не найден AR Raycast Manager.", AimTone.Warning);
+
+        int planeCount = planes != null ? planes.trackables.count : 0;
+        if (!raycasts.Raycast(new Vector2(Screen.width, Screen.height) * 0.5f, hits,
+                TrackableType.PlaneWithinPolygon))
+        {
+            return planeCount == 0
+                ? AimInfo.Blocked(
+                    "Идёт сканирование: наведите камеру на пол или стол и медленно подвигайте телефоном. Плоскостей: 0.",
+                    AimTone.Neutral)
+                : AimInfo.Blocked($"Наведите прицел на подсвеченную поверхность. Плоскостей: {planeCount}.",
+                    AimTone.Neutral);
+        }
+
+        bool surfaceFound = false;
+        Vector3 point = default;
+        foreach (var hit in hits)
+        {
+            if (hit.trackable is ARPlane plane && plane.alignment == PlaneAlignment.HorizontalUp)
+            {
+                point = hit.pose.position;
+                surfaceFound = true;
+                break;
             }
         }
 
-        var root = new GameObject(ModuleNames[selected]);
+        if (!surfaceFound)
+            return AimInfo.Blocked("Наведите прицел на пол или стол, а не на стену.", AimTone.Warning);
+
+        if (placed.Count == 0)
+            return AimInfo.Ready(point, Vector2Int.zero, "Поверхность найдена. Нажмите «Разместить».");
+
+        if (Mathf.Abs(point.y - stationOrigin.y) > SameSurfaceTolerance)
+            return AimInfo.Blocked("Нужна та же поверхность, на которой стоит станция.", AimTone.Warning);
+
+        var ideal = new Vector2Int(
+            Mathf.RoundToInt((point.x - stationOrigin.x) / CellSize),
+            Mathf.RoundToInt((point.z - stationOrigin.z) / CellSize));
+        if (!occupied.Contains(ideal) && HasNeighbor(ideal))
+            return AimInfo.Ready(CellPosition(ideal), ideal, "Свободная клетка рядом со станцией. Нажмите «Разместить».");
+
+        if (TrySnapToFreeCell(point, out var snapped))
+            return AimInfo.Ready(CellPosition(snapped), snapped, "Свободная клетка рядом со станцией. Нажмите «Разместить».");
+
+        if (occupied.Contains(ideal))
+            return AimInfo.Blocked("Эта ячейка занята. Наведите прицел на свободное место рядом со станцией.",
+                AimTone.Warning);
+        return AimInfo.Blocked("Наведите прицел на свободную клетку рядом со станцией.", AimTone.Warning);
+    }
+
+    bool TrySnapToFreeCell(Vector3 point, out Vector2Int cell)
+    {
+        cell = default;
+        float best = SnapTolerance;
+        bool found = false;
+        float x = point.x - stationOrigin.x;
+        float z = point.z - stationOrigin.z;
+        foreach (var entry in placed)
+        {
+            foreach (var direction in Neighbors)
+            {
+                var candidate = entry.Cell + direction;
+                if (occupied.Contains(candidate))
+                    continue;
+                float dx = x - candidate.x * CellSize;
+                float dz = z - candidate.y * CellSize;
+                float distance = Mathf.Sqrt(dx * dx + dz * dz);
+                if (distance < best)
+                {
+                    best = distance;
+                    cell = candidate;
+                    found = true;
+                }
+            }
+        }
+        return found;
+    }
+
+    Vector3 CellPosition(Vector2Int cell)
+    {
+        return stationOrigin + new Vector3(cell.x, 0, cell.y) * CellSize;
+    }
+
+    bool TryCreateModule(Vector3 position, Vector2Int cell, out GameObject root)
+    {
+        root = new GameObject(ModuleNames[selected]);
         var model = Instantiate(modules[selected], root.transform);
         var renderers = model.GetComponentsInChildren<Renderer>();
+        if (renderers.Length == 0)
+        {
+            Destroy(root);
+            root = null;
+            return false;
+        }
+
         var bounds = renderers[0].bounds;
         foreach (var renderer in renderers)
             bounds.Encapsulate(renderer.bounds);
+        float size = Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
+        if (size <= 0f)
+        {
+            Destroy(root);
+            root = null;
+            return false;
+        }
 
         // Align the bottom of every module with the placement point.
-        float scale = CellSize * 0.92f / Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
+        float scale = CellSize * 0.92f / size;
         model.transform.localScale *= scale;
         model.transform.localPosition -= new Vector3(bounds.center.x, bounds.min.y, bounds.center.z) * scale;
-        position = stationOrigin + new Vector3(cell.x, 0, cell.y) * CellSize;
         root.transform.SetPositionAndRotation(position, Quaternion.Euler(0, rotation, 0));
-        occupied.Add(cell);
-        placed.Add((root, cell, selected));
-        status.text = preview ? "Модуль размещён в режиме пробы." : "Модуль размещён.";
-        UpdateMission();
+        return true;
+    }
+
+    static string SessionHint(ARSessionState state)
+    {
+        switch (state)
+        {
+            case ARSessionState.CheckingAvailability:
+            case ARSessionState.Ready:
+            case ARSessionState.SessionInitializing:
+                return "Инициализация AR. Направьте камеру на пол или стол и медленно подвигайте телефоном.";
+            case ARSessionState.NeedsInstall:
+                return "Установите Google Play Services for AR (ARCore).";
+            case ARSessionState.Installing:
+                return "Устанавливается ARCore…";
+            case ARSessionState.Unsupported:
+#if UNITY_EDITOR
+                return "AR недоступен в редакторе. Нажмите «Проба без AR».";
+#else
+                return "Устройство не поддерживает ARCore.";
+#endif
+            default:
+                return "AR-сессия ещё не готова.";
+        }
     }
 
     bool HasNeighbor(Vector2Int cell)
@@ -197,12 +412,17 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
     void Undo()
     {
         if (placed.Count == 0)
+        {
+            ShowStatus("Убирать нечего.");
             return;
+        }
         int last = placed.Count - 1;
         Destroy(placed[last].Object);
         occupied.Remove(placed[last].Cell);
         placed.RemoveAt(last);
-        status.text = "Последний модуль убран.";
+        if (placed.Count == 0)
+            previewStation = false;
+        ShowStatus("Последний модуль убран.");
         UpdateMission();
     }
 
@@ -212,9 +432,10 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
             Destroy(entry.Object);
         placed.Clear();
         occupied.Clear();
+        previewStation = false;
         rotation = 0;
         Select(0);
-        status.text = "Миссия начата заново.";
+        ShowStatus("Миссия начата заново.");
         UpdateMission();
     }
 
