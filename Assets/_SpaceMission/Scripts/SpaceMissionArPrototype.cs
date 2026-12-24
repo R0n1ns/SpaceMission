@@ -48,7 +48,16 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
     readonly List<(GameObject Object, Vector2Int Cell, int Module)> placed = new();
     readonly HashSet<Vector2Int> occupied = new();
     readonly List<Button> selectors = new();
-    Vector3 stationOrigin;
+    Vector3 previewOrigin;
+    ARAnchorManager anchors;
+    ARAnchor anchor;
+    ARPlane targetPlane;
+    Camera view;
+    Vector3 stationOrigin => anchor ? anchor.transform.position : previewOrigin;
+    Quaternion stationRotation => anchor ? Quaternion.Euler(0, anchor.transform.eulerAngles.y, 0) : Quaternion.identity;
+    static readonly int Target = Shader.PropertyToID("_MissionTarget");
+
+    void OnDisable() => Shader.SetGlobalVector(Target, Vector4.zero);
     ARRaycastManager raycasts;
     ARPlaneManager planes;
     Text status;
@@ -71,6 +80,14 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
     {
         raycasts = FindAnyObjectByType<ARRaycastManager>();
         planes = FindAnyObjectByType<ARPlaneManager>();
+        view = Camera.main;
+        if (view) view.nearClipPlane = 0.02f;
+        if (planes)
+        {
+            planes.requestedDetectionMode = PlaneDetectionMode.Horizontal;
+            anchors = planes.GetComponent<ARAnchorManager>();
+            if (!anchors) anchors = planes.gameObject.AddComponent<ARAnchorManager>();
+        }
         font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
 
         var ui = new GameObject("Space Mission HUD", typeof(RectTransform), typeof(Canvas),
@@ -124,6 +141,10 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         AimInfo aim = previewStation
             ? AimInfo.Blocked("Режим пробы: выберите модуль и нажмите «Разместить».", AimTone.Neutral)
             : EvaluateAim(false);
+
+        Shader.SetGlobalVector(Target, aim.Valid
+            ? new Vector4(aim.Position.x, aim.Position.y, aim.Position.z, CellSize * 0.46f)
+            : Vector4.zero);
 
         if (crosshair != null)
         {
@@ -223,10 +244,27 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
         if (placed.Count == 0)
         {
-            stationOrigin = aim.Position;
+            if (preview) previewOrigin = aim.Position;
+            else
+            {
+                if (anchors && anchors.isActiveAndEnabled && anchors.subsystem?.running == true &&
+                    anchors.descriptor.supportsTrackableAttachments)
+                    anchor = anchors.AttachAnchor(targetPlane, new Pose(aim.Position, Quaternion.identity));
+                if (!anchor)
+                {
+                    Destroy(root);
+                    ShowStatus("Не удалось закрепить станцию. Наведите на центр поверхности и повторите.");
+                    return;
+                }
+            }
             previewStation = preview;
         }
 
+        if (!preview)
+        {
+            root.transform.SetParent(anchor.transform, true);
+            root.transform.rotation = stationRotation * Quaternion.Euler(0, rotation, 0);
+        }
         occupied.Add(aim.Cell);
         placed.Add((root, aim.Cell, selected));
         ShowStatus(preview ? "Модуль размещён в режиме пробы." : "Модуль размещён.");
@@ -257,32 +295,31 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         if (raycasts == null)
             return AimInfo.Blocked("В сцене не найден AR Raycast Manager.", AimTone.Warning);
 
-        int planeCount = planes != null ? planes.trackables.count : 0;
-        if (!raycasts.Raycast(new Vector2(Screen.width, Screen.height) * 0.5f, hits,
+        if (placed.Count > 0 && (!anchor || anchor.trackingState != TrackingState.Tracking))
+            return AimInfo.Blocked("Вернитесь к станции и медленно проведите камерой над ней.", AimTone.Warning);
+
+        targetPlane = null;
+        Vector3 point = default;
+        if (raycasts.Raycast(new Vector2(Screen.width, Screen.height) * 0.5f, hits,
                 TrackableType.PlaneWithinPolygon))
         {
-            return planeCount == 0
-                ? AimInfo.Blocked(
-                    "Идёт сканирование: наведите камеру на пол или стол и медленно подвигайте телефоном. Плоскостей: 0.",
-                    AimTone.Neutral)
-                : AimInfo.Blocked($"Наведите прицел на подсвеченную поверхность. Плоскостей: {planeCount}.",
-                    AimTone.Neutral);
-        }
-
-        bool surfaceFound = false;
-        Vector3 point = default;
-        foreach (var hit in hits)
-        {
-            if (hit.trackable is ARPlane plane && plane.alignment == PlaneAlignment.HorizontalUp)
+            foreach (var hit in hits)
             {
+                if (hit.trackable is not ARPlane plane || !Usable(plane)) continue;
+                targetPlane = plane;
                 point = hit.pose.position;
-                surfaceFound = true;
                 break;
             }
         }
 
-        if (!surfaceFound)
-            return AimInfo.Blocked("Наведите прицел на пол или стол, а не на стену.", AimTone.Warning);
+        if (!targetPlane)
+        {
+            if (planes)
+                foreach (var plane in planes.trackables)
+                    if (Usable(plane))
+                        return AimInfo.Blocked("Совместите прицел с голубой сеткой.", AimTone.Neutral);
+            return AimInfo.Blocked("Медленно двигайте телефон вбок над освещённым столом с узором.", AimTone.Neutral);
+        }
 
         if (placed.Count == 0)
             return AimInfo.Ready(point, Vector2Int.zero, "Поверхность найдена. Нажмите «Разместить».");
@@ -290,13 +327,14 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         if (Mathf.Abs(point.y - stationOrigin.y) > SameSurfaceTolerance)
             return AimInfo.Blocked("Нужна та же поверхность, на которой стоит станция.", AimTone.Warning);
 
+        var offset = Quaternion.Inverse(stationRotation) * (point - stationOrigin);
         var ideal = new Vector2Int(
-            Mathf.RoundToInt((point.x - stationOrigin.x) / CellSize),
-            Mathf.RoundToInt((point.z - stationOrigin.z) / CellSize));
+            Mathf.RoundToInt(offset.x / CellSize),
+            Mathf.RoundToInt(offset.z / CellSize));
         if (!occupied.Contains(ideal) && HasNeighbor(ideal))
             return AimInfo.Ready(CellPosition(ideal), ideal, "Свободная клетка рядом со станцией. Нажмите «Разместить».");
 
-        if (TrySnapToFreeCell(point, out var snapped))
+        if (TrySnapToFreeCell(offset, out var snapped))
             return AimInfo.Ready(CellPosition(snapped), snapped, "Свободная клетка рядом со станцией. Нажмите «Разместить».");
 
         if (occupied.Contains(ideal))
@@ -305,13 +343,16 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         return AimInfo.Blocked("Наведите прицел на свободную клетку рядом со станцией.", AimTone.Warning);
     }
 
+    static bool Usable(ARPlane plane) => plane.alignment == PlaneAlignment.HorizontalUp &&
+        plane.trackingState == TrackingState.Tracking && !plane.subsumedBy;
+
     bool TrySnapToFreeCell(Vector3 point, out Vector2Int cell)
     {
         cell = default;
         float best = SnapTolerance;
         bool found = false;
-        float x = point.x - stationOrigin.x;
-        float z = point.z - stationOrigin.z;
+        float x = point.x;
+        float z = point.z;
         foreach (var entry in placed)
         {
             foreach (var direction in Neighbors)
@@ -335,7 +376,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
     Vector3 CellPosition(Vector2Int cell)
     {
-        return stationOrigin + new Vector3(cell.x, 0, cell.y) * CellSize;
+        return stationOrigin + stationRotation * new Vector3(cell.x, 0, cell.y) * CellSize;
     }
 
     bool TryCreateModule(Vector3 position, Vector2Int cell, out GameObject root)
@@ -421,9 +462,16 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         occupied.Remove(placed[last].Cell);
         placed.RemoveAt(last);
         if (placed.Count == 0)
-            previewStation = false;
+            ReleaseStation();
         ShowStatus("Последний модуль убран.");
         UpdateMission();
+    }
+
+    void ReleaseStation()
+    {
+        if (anchor) Destroy(anchor.gameObject);
+        anchor = null;
+        previewStation = false;
     }
 
     void Restart()
@@ -432,7 +480,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
             Destroy(entry.Object);
         placed.Clear();
         occupied.Clear();
-        previewStation = false;
+        ReleaseStation();
         rotation = 0;
         Select(0);
         ShowStatus("Миссия начата заново.");

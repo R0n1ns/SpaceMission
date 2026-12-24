@@ -27,10 +27,10 @@ Material:
     m_Floats:
     - _FadeEnd: 7
     - _FadeStart: 3.5
-    - _GridSize: 0.25
-    - _LineSharpness: 2.2
+    - _GridSize: 0.17
+    - _LineSharpness: 1.2
     - _MinNormalY: 0.8
     m_Colors:
-    - _FillColor: {r: 0.2, g: 0.62, b: 0.92, a: 0.03}
-    - _LineColor: {r: 0.42, g: 0.86, b: 1, a: 0.3}
+    - _FillColor: {r: 0.2, g: 0.62, b: 0.92, a: 0.09}
+    - _LineColor: {r: 0.42, g: 0.86, b: 1, a: 0.52}
   m_BuildTextureStacks: []

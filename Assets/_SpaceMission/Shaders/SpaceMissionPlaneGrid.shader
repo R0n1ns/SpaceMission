@@ -39,6 +39,7 @@ Shader "SpaceMission/PlaneGrid"
                 float3 worldNormal : TEXCOORD1;
             };
 
+            float4 _MissionTarget;
             fixed4 _FillColor;
             fixed4 _LineColor;
             float _GridSize;
@@ -66,10 +67,17 @@ Shader "SpaceMission/PlaneGrid"
                 float2 coord = i.worldPos.xz / max(_GridSize, 0.01);
                 float2 deriv = max(fwidth(coord), float2(1e-4, 1e-4));
                 float2 cell = abs(frac(coord - 0.5) - 0.5) / deriv;
-                float gridLine = 1.0 - saturate(min(cell.x, cell.y));
+                float gridLine = 1.0 - saturate(min(cell.x, cell.y) * 0.55);
                 gridLine = pow(gridLine, _LineSharpness);
 
                 fixed4 col = lerp(_FillColor, _LineColor, gridLine);
+                float3 delta = i.worldPos - _MissionTarget.xyz;
+                float r = length(delta.xz);
+                float aa = max(fwidth(r), 0.001);
+                float ring = 1.0 - smoothstep(0.004, 0.004 + aa, abs(r - _MissionTarget.w));
+                float disk = 1.0 - smoothstep(_MissionTarget.w, _MissionTarget.w + aa, r);
+                float active = step(0.01, _MissionTarget.w) * (1.0 - smoothstep(0.02, 0.08, abs(delta.y)));
+                col = lerp(col, fixed4(0.15, 1, 0.65, 0.95), active * max(ring, disk * 0.18));
                 col.a *= fade;
                 return col;
             }
