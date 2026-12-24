@@ -46,7 +46,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         { Vector2Int.right, Vector2Int.left, Vector2Int.up, Vector2Int.down };
 
     readonly List<(GameObject Object, Vector2Int Cell, int Module)> placed = new();
-    readonly HashSet<Vector2Int> occupied = new();
+    readonly MissionGridData occupied = new();
     readonly List<Button> selectors = new();
     Vector3 previewOrigin;
     ARAnchorManager anchors;
@@ -102,7 +102,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         safe = Element("Safe Area", ui.transform);
         UpdateSafeArea(true);
 
-        var header = Dock(safe, "Mission", true, 148);
+        header = Dock(safe, "Mission", true, 148);
         Label(header, "SPACE MISSION", 22, TextAnchor.MiddleLeft, 0, 0.67f, 0.72f, 1);
         AddButton(header, "Заново", 0.72f, 1, 0.67f, 1, Restart);
         objective = Label(header, "", 16, TextAnchor.MiddleLeft, 0, 0.34f, 0.85f, 0.67f);
@@ -111,7 +111,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         status.text = "Наведите прицел на пол или стол.";
         UpdateMission();
 
-        var controls = Dock(safe, "Module Controls", false, 132);
+        controls = Dock(safe, "Module Controls", false, 132);
         for (int i = 0; i < ModuleNames.Length; i++)
         {
             int index = i;
@@ -149,10 +149,53 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         }
     }
 
+    RectTransform header, controls;
+    bool dragging;
+    Vector2 touchPosition;
+    Vector2 AimPixel => dragging ? touchPosition : new Vector2(Screen.width, Screen.height) * 0.5f;
+
+    // Tower Defense AR PlacementController, adapted to Input System and our HUD.
+    // MIT, see ThirdParty/Placement/TowerDefenseAR.txt.
+    void ReadPlacementTouch()
+    {
+        var screen = UnityEngine.InputSystem.Touchscreen.current;
+        if (screen == null || previewStation) { dragging = false; return; }
+        var touch = screen.primaryTouch;
+        var phase = touch.phase.ReadValue();
+        touchPosition = touch.position.ReadValue();
+        bool inside = Screen.safeArea.Contains(touchPosition) &&
+            !RectTransformUtility.RectangleContainsScreenPoint(header, touchPosition) &&
+            !RectTransformUtility.RectangleContainsScreenPoint(controls, touchPosition);
+        if (phase == UnityEngine.InputSystem.TouchPhase.Began) dragging = inside;
+        if (!inside || phase == UnityEngine.InputSystem.TouchPhase.Canceled ||
+            phase == UnityEngine.InputSystem.TouchPhase.None) dragging = false;
+        if (!dragging) return;
+        foreach (var other in screen.touches)
+            if (other.press.isPressed && other.touchId.ReadValue() != touch.touchId.ReadValue())
+            { dragging = false; return; }
+        if (phase == UnityEngine.InputSystem.TouchPhase.Ended)
+        {
+            Place(false);
+            dragging = false;
+        }
+    }
+
+    // ARManager.TryGetBiggestARPlane, filtered to tracked upward planes.
+    ARPlane LargestSurface()
+    {
+        ARPlane best = null;
+        if (planes)
+            foreach (var plane in planes.trackables)
+                if (Usable(plane) && (!best || plane.size.x * plane.size.y > best.size.x * best.size.y))
+                    best = plane;
+        return best;
+    }
+
     void Update()
     {
         UpdateSafeArea();
         LogArState();
+        ReadPlacementTouch();
 
         AimInfo aim = previewStation
             ? AimInfo.Blocked("Режим пробы: выберите модуль и нажмите «Разместить».", AimTone.Neutral)
@@ -281,9 +324,10 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
             root.transform.SetParent(anchor.transform, true);
             root.transform.rotation = stationRotation * Quaternion.Euler(0, rotation, 0);
         }
-        occupied.Add(aim.Cell);
+        occupied.AddObjectAt(aim.Cell, selected, placed.Count);
         placed.Add((root, aim.Cell, selected));
         ShowStatus(preview ? "Модуль размещён в режиме пробы." : "Модуль размещён.");
+        Debug.Log($"[SpaceMission] placed={selected} cell={aim.Cell} rotation={rotation} count={placed.Count}");
         UpdateMission();
     }
 
@@ -316,7 +360,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
         targetPlane = null;
         Vector3 point = default;
-        if (raycasts.Raycast(new Vector2(Screen.width, Screen.height) * 0.5f, hits,
+        if (raycasts.Raycast(AimPixel, hits,
                 TrackableType.PlaneWithinPolygon))
         {
             foreach (var hit in hits)
@@ -330,15 +374,19 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
         if (!targetPlane)
         {
-            if (planes)
-                foreach (var plane in planes.trackables)
-                    if (Usable(plane))
-                        return AimInfo.Blocked("Совместите прицел с голубой сеткой.", AimTone.Neutral);
+            var best = LargestSurface();
+            if (best)
+            {
+                var size = best.size;
+                return AimInfo.Blocked($"Коснитесь сетки. Крупнейшая поверхность {size.x:F1} × {size.y:F1} м.", AimTone.Neutral);
+            }
             return AimInfo.Blocked("Медленно двигайте телефон вбок над освещённым столом с узором.", AimTone.Neutral);
         }
 
         if (placed.Count == 0)
-            return AimInfo.Ready(point, Vector2Int.zero, "Поверхность найдена. Нажмите «Разместить».");
+            return selected == 0
+                ? AimInfo.Ready(point, Vector2Int.zero, "Коснитесь сетки или нажмите «Разместить».")
+                : AimInfo.Blocked("Сначала выберите платформу.", AimTone.Warning);
 
         if (Mathf.Abs(point.y - stationOrigin.y) > SameSurfaceTolerance)
             return AimInfo.Blocked("Нужна та же поверхность, на которой стоит станция.", AimTone.Warning);
@@ -350,6 +398,8 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         if (!occupied.Contains(ideal) && HasNeighbor(ideal))
             return AimInfo.Ready(CellPosition(ideal), ideal, "Свободная клетка рядом со станцией. Нажмите «Разместить».");
 
+        if (occupied.Contains(ideal) && Vector3.Distance(point, CellPosition(ideal)) < CellSize * 0.45f)
+            return AimInfo.Blocked("Эта ячейка занята.", AimTone.Warning);
         if (TrySnapToFreeCell(offset, out var snapped))
             return AimInfo.Ready(CellPosition(snapped), snapped, "Свободная клетка рядом со станцией. Нажмите «Разместить».");
 
@@ -475,7 +525,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         }
         int last = placed.Count - 1;
         Destroy(placed[last].Object);
-        occupied.Remove(placed[last].Cell);
+        occupied.RemoveObjectAt(placed[last].Cell);
         placed.RemoveAt(last);
         if (placed.Count == 0)
             ReleaseStation();
