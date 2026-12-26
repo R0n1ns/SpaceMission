@@ -4,7 +4,7 @@ using UnityEngine.UI;
 using UnityEngine.XR.ARFoundation;
 using UnityEngine.XR.ARSubsystems;
 
-public sealed class SpaceMissionArPrototype : MonoBehaviour
+public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 {
     enum AimTone { Neutral, Good, Warning }
 
@@ -38,9 +38,9 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
     static readonly Color WarningTint = new(1f, 0.58f, 0.38f, 1f);
 
     readonly List<ARRaycastHit> hits = new();
-    const float CellSize = 0.34f;
+    float CellSize => paper ? 0.07f : 0.34f;
     const float SameSurfaceTolerance = 0.08f;
-    const float SnapTolerance = CellSize * 0.75f;
+    float SnapTolerance => CellSize * 0.75f;
     const float MessageHold = 1.8f;
     static readonly Vector2Int[] Neighbors =
         { Vector2Int.right, Vector2Int.left, Vector2Int.up, Vector2Int.down };
@@ -133,7 +133,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
     void UpdatePreview(AimInfo aim)
     {
-        if (!targetPlane || selected >= modules.Length || !modules[selected])
+        if ((!targetPlane && !paperHit) || selected >= modules.Length || !modules[selected])
         {
             if (previewObject) previewObject.SetActive(false);
             return;
@@ -141,7 +141,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
         if (!previewMaterialInstance)
         {
-            var mesh = targetPlane.GetComponent<MeshRenderer>();
+            var mesh = planes.planePrefab.GetComponent<MeshRenderer>();
             if (!mesh || !mesh.sharedMaterial) return;
             previewMaterialInstance = new Material(mesh.sharedMaterial);
             previewMaterialInstance.renderQueue = 3010;
@@ -215,7 +215,10 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         UpdateSafeArea(true);
 
         header = Dock(safe, "Mission", true, 148);
-        Label(header, "SPACE MISSION", 22, TextAnchor.MiddleLeft, 0, 0.67f, 0.72f, 1);
+        Label(header, "SPACE MISSION", 18, TextAnchor.MiddleLeft, 0, 0.67f, 0.44f, 1);
+        var mode = AddButton(header, "Стол A4", 0.44f, 0.72f, 0.67f, 1, TogglePaper);
+        mode.GetComponent<Image>().color = Accent;
+        modeText = mode.GetComponentInChildren<Text>();
         AddButton(header, "Заново", 0.72f, 1, 0.67f, 1, Restart);
         objective = Label(header, "", 16, TextAnchor.MiddleLeft, 0, 0.34f, 0.85f, 0.67f);
         count = Label(header, "", 16, TextAnchor.MiddleRight, 0.85f, 0.34f, 1, 0.67f);
@@ -231,8 +234,9 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
                 0.5f, 1, () => Select(index)));
         }
         AddButton(controls, "Повернуть", 0, 0.27f, 0, 0.5f, Rotate);
-        AddButton(controls, "Разместить", 0.27f, 0.73f, 0, 0.5f, () => Place(false))
-            .GetComponent<Image>().color = Accent;
+        var place = AddButton(controls, "Разместить", 0.27f, 0.73f, 0, 0.5f, () => Place(false));
+        place.GetComponent<Image>().color = Accent;
+        placeText = place.GetComponentInChildren<Text>();
         AddButton(controls, "Убрать", 0.73f, 1, 0, 0.5f, Undo);
 
         Label((RectTransform)ui.transform, "+", 44, TextAnchor.MiddleCenter, 0.43f, 0.43f, 0.57f, 0.57f)
@@ -247,10 +251,11 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
     void LateUpdate()
     {
-        ShowSurface(Ready && !finished && !previewStation ? surface : null);
+        ShowSurface(!paper && Ready && !finished && !previewStation ? surface : null);
         Shader.SetGlobalMatrix(GridFrame, anchor ? anchor.transform.worldToLocalMatrix : Matrix4x4.identity);
         if (!view || !anchor) return;
-        bool show = Ready;
+        bool show = Ready && anchor.trackingState == TrackingState.Tracking;
+        if (board) board.SetActive(show && !finished);
 
         // Scale around the base of each module. 0.92 * 1.08 still fits one cell.
         foreach (var entry in placed)
@@ -261,7 +266,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
             var root = entry.Object.transform;
             float distance = Vector3.Distance(view.transform.position, root.position);
             float proximity = Mathf.InverseLerp(1.5f, 0.35f, distance);
-            root.localScale = Vector3.one * Mathf.SmoothStep(1f, 1.08f, proximity);
+            root.localScale = paper ? Vector3.one : Vector3.one * Mathf.SmoothStep(1f, 1.08f, proximity);
         }
     }
 
@@ -312,9 +317,17 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         UpdateSafeArea();
         LogArState();
         UpdateTracking();
+        if (paper && !Tracking) corners = 0;
+        if (paper && !board && placed.Count > 0 && !solving)
+        {
+            ClearScene();
+            RefreshPaperUI();
+            ShowStatus("Якорь потерян. Повторите разметку A4.");
+        }
         ReadPlacementTouch();
 
         targetPlane = null;
+        paperHit = false;
         AimInfo aim = previewStation
             ? AimInfo.Blocked("Режим пробы: выберите модуль и нажмите «Разместить».", AimTone.Neutral)
             : EvaluateAim(false);
@@ -389,6 +402,8 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
     void Place(bool preview)
     {
+        if (paper && preview) return;
+        if (paper && !board) { MarkCorner(); return; }
         if (finished) return;
         if (placed.Count > 0 && preview != previewStation)
         {
@@ -424,7 +439,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         if (placed.Count == 0)
         {
             if (preview) previewOrigin = aim.Position;
-            else
+            else if (!paper)
             {
                 if (anchors && anchors.isActiveAndEnabled && anchors.subsystem?.running == true &&
                     anchors.descriptor.supportsTrackableAttachments)
@@ -446,6 +461,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         }
         occupied.AddObjectAt(aim.Cell, selected, placed.Count);
         placed.Add((root, aim.Cell, selected));
+        SavePaper();
         ShowStatus(preview ? "Модуль размещён в режиме пробы." : "Модуль размещён.");
         Debug.Log($"[SpaceMission] placed={selected} cell={aim.Cell} rotation={rotation} count={placed.Count}");
         UpdateMission();
@@ -469,6 +485,12 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
     AimInfo EvaluateAim(bool preview)
     {
+        if (paper)
+        {
+            if (ARSession.state != ARSessionState.SessionTracking)
+                return AimInfo.Blocked(SessionHint(ARSession.state), AimTone.Neutral);
+            return PaperAim();
+        }
         var aim = FindCell(preview);
         if (!preview && aim.Valid && !FitsSurface(aim.Position))
         {
@@ -535,10 +557,10 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
             var best = LargestSurface();
             if (best)
             {
-                var size = best.size;
-                return AimInfo.Blocked($"Наведите на поверхность {size.x:F1} × {size.y:F1} м.", AimTone.Neutral);
+
+                return AimInfo.Blocked("Для тёмного стола выберите «Стол A4».", AimTone.Neutral);
             }
-            return AimInfo.Blocked("Медленно двигайте телефон вбок над освещённым столом с узором.", AimTone.Neutral);
+            return AimInfo.Blocked("Двигайте камеру вбок. Для стола нажмите «Стол A4».", AimTone.Neutral);
         }
 
         if (placed.Count == 0)
@@ -676,6 +698,12 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
     void Undo()
     {
+        if (paper && !board && corners > 0)
+        {
+            corners--;
+            statusHoldUntil = 0;
+            return;
+        }
         if (placed.Count == 0)
         {
             ShowStatus("Убирать нечего.");
@@ -685,7 +713,8 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         if (placed[last].Object) Destroy(placed[last].Object);
         occupied.RemoveObjectAt(placed[last].Cell);
         placed.RemoveAt(last);
-        if (placed.Count == 0)
+        SavePaper();
+        if (!paper && placed.Count == 0)
             ReleaseStation();
         ShowStatus("Последний модуль убран.");
         UpdateMission();
@@ -693,6 +722,11 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
     void ReleaseStation()
     {
+        generation++;
+        solving = false;
+        corners = 0;
+        if (boardMaterial) Destroy(boardMaterial);
+        board = null;
         surface = candidate = null;
         if (anchor) Destroy(anchor.gameObject);
         anchor = null;
@@ -701,6 +735,26 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
     void Restart()
     {
+        if (paper)
+        {
+            if (PlayerPrefs.HasKey(SaveKey) && Time.unscaledTime > eraseUntil)
+            {
+                eraseUntil = Time.unscaledTime + 3;
+                ShowStatus("Нажмите «Заново» ещё раз, чтобы стереть раскладку.", 3f);
+                return;
+            }
+            PlayerPrefs.DeleteKey(SaveKey);
+            PlayerPrefs.Save();
+        }
+        ClearScene();
+        RefreshPaperUI();
+    }
+
+    void ClearScene()
+    {
+        if (previewObject) Destroy(previewObject);
+        previewObject = null;
+        previewModule = -1;
         foreach (var entry in placed)
             Destroy(entry.Object);
         placed.Clear();
