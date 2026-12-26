@@ -38,7 +38,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
     static readonly Color WarningTint = new(1f, 0.58f, 0.38f, 1f);
 
     readonly List<ARRaycastHit> hits = new();
-    float CellSize => paper ? 0.07f : 0.34f;
+    float CellSize => paper ? (table ? tableCell : 0.07f) : 0.34f;
     const float SameSurfaceTolerance = 0.08f;
     float SnapTolerance => CellSize * 0.75f;
     const float MessageHold = 1.8f;
@@ -216,7 +216,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
         header = Dock(safe, "Mission", true, 148);
         Label(header, "SPACE MISSION", 18, TextAnchor.MiddleLeft, 0, 0.67f, 0.44f, 1);
-        var mode = AddButton(header, "Стол A4", 0.44f, 0.72f, 0.67f, 1, TogglePaper);
+        var mode = AddButton(header, "Стол", 0.44f, 0.72f, 0.67f, 1, TogglePaper);
         mode.GetComponent<Image>().color = Accent;
         modeText = mode.GetComponentInChildren<Text>();
         AddButton(header, "Заново", 0.72f, 1, 0.67f, 1, Restart);
@@ -247,6 +247,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         AddButton(safe, "Проба без AR", 0.28f, 0.72f, 0.22f, 0.30f, () => Place(true));
 #endif
         Select(0);
+        SetupTableUI();
     }
 
     void LateUpdate()
@@ -322,9 +323,10 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         {
             ClearScene();
             RefreshPaperUI();
-            ShowStatus("Якорь потерян. Повторите разметку A4.");
+            ShowStatus("Якорь потерян. Повторите разметку.");
         }
         ReadPlacementTouch();
+        UpdateDots();
 
         targetPlane = null;
         paperHit = false;
@@ -558,9 +560,9 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
             if (best)
             {
 
-                return AimInfo.Blocked("Для тёмного стола выберите «Стол A4».", AimTone.Neutral);
+                return AimInfo.Blocked("Для тёмного стола выберите «Стол».", AimTone.Neutral);
             }
-            return AimInfo.Blocked("Двигайте камеру вбок. Для стола нажмите «Стол A4».", AimTone.Neutral);
+            return AimInfo.Blocked("Двигайте камеру вбок. Для стола нажмите «Стол».", AimTone.Neutral);
         }
 
         if (placed.Count == 0)
