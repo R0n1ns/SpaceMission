@@ -93,8 +93,9 @@ public sealed partial class SpaceMissionArPrototype
         widthText.text = table ? $"{widthCm} см" : "29,7 см";
         preset.text = table ? "A4" : "Стол";
         modeText.text = !paper ? "Стол" : board || solving ? "Привязать" : "Авто";
-        placeText.text = marking ? "Отметить" : "Разместить";
+        placeText.text = marking ? "Отметить" : board || previewStation ? "Разместить" : "Закрепить";
         UpdateMission();
+        if (!paper && !board && !previewStation) objective.text = "Наведите на центр поля 30 × 30 см";
         if (marking) objective.text = table ? "Задайте длину 1–2 кнопками − и +" : "Лист A4 горизонтально";
         statusHoldUntil = 0;
     }
@@ -113,7 +114,7 @@ public sealed partial class SpaceMissionArPrototype
         return "3/3 · Коснитесь верхнего левого угла листа.";
     }
 
-    async void MarkCorner()
+    void MarkCorner()
     {
         if (solving || !view || !Ready || !anchors || anchors.subsystem?.running != true)
         {
@@ -147,6 +148,16 @@ public sealed partial class SpaceMissionArPrototype
             PlayerPrefs.SetInt("TableWidth", widthCm);
             PlayerPrefs.Save();
         }
+        LockBoard(center, right);
+    }
+
+    async void LockBoard(Vector3 center, Vector3 right)
+    {
+        if (!anchors || anchors.subsystem?.running != true || !Ready)
+        {
+            ShowStatus("Дождитесь отслеживания.");
+            return;
+        }
         int request = generation;
         solving = true;
         try
@@ -173,7 +184,7 @@ public sealed partial class SpaceMissionArPrototype
             boardMaterial.SetFloat("_GridSize", CellSize);
             board.GetComponent<MeshRenderer>().sharedMaterial = boardMaterial;
             Debug.Log($"[SpaceMission] anchor cell={CellSize:F3} height={view.transform.position.y-center.y:F3}m");
-            RestorePaper();
+            if (paper) RestorePaper();
             RefreshPaperUI();
         }
         catch (System.Exception ex)
@@ -194,7 +205,7 @@ public sealed partial class SpaceMissionArPrototype
         if (!board || !anchor)
             return AimInfo.Blocked(PaperHint(), AimTone.Neutral);
         if (!Ready || anchor.trackingState != TrackingState.Tracking)
-            return AimInfo.Blocked("Верните стол в кадр или нажмите «Привязать».", AimTone.Warning);
+            return AimInfo.Blocked("Верните поле в кадр и удерживайте телефон ровно.", AimTone.Warning);
         if (finished) return AimInfo.Blocked("Станция готова.", AimTone.Good);
         var ray = view.ScreenPointToRay(AimPixel);
         var plane = new Plane(anchor.transform.up, stationOrigin);

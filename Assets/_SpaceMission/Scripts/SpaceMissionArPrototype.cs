@@ -38,9 +38,8 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
     static readonly Color WarningTint = new(1f, 0.58f, 0.38f, 1f);
 
     readonly List<ARRaycastHit> hits = new();
-    float CellSize => paper ? (table ? tableCell : 0.07f) : 0.34f;
-    const float SameSurfaceTolerance = 0.08f;
-    float SnapTolerance => CellSize * 0.75f;
+    float CellSize => paper ? (table ? tableCell : 0.07f) : previewStation || previewBuilding ? 0.34f : 0.10f;
+    bool previewBuilding;
     const float MessageHold = 1.8f;
     static readonly Vector2Int[] Neighbors =
         { Vector2Int.right, Vector2Int.left, Vector2Int.up, Vector2Int.down };
@@ -133,7 +132,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
     void UpdatePreview(AimInfo aim)
     {
-        if ((!targetPlane && !paperHit) || selected >= modules.Length || !modules[selected])
+        if (!board || !paperHit || selected >= modules.Length || !modules[selected])
         {
             if (previewObject) previewObject.SetActive(false);
             return;
@@ -252,22 +251,17 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
     void LateUpdate()
     {
-        ShowSurface(!paper && Ready && !finished && !previewStation ? surface : null);
+        ShowSurface(null);
         Shader.SetGlobalMatrix(GridFrame, anchor ? anchor.transform.worldToLocalMatrix : Matrix4x4.identity);
         if (!view || !anchor) return;
         bool show = Ready && anchor.trackingState == TrackingState.Tracking;
         if (board) board.SetActive(show && !finished);
 
-        // Scale around the base of each module. 0.92 * 1.08 still fits one cell.
+        // Keep dimensions fixed relative to the anchored board.
         foreach (var entry in placed)
         {
             if (!entry.Object) continue;
             if (entry.Object.activeSelf != show) entry.Object.SetActive(show);
-            if (!show) continue;
-            var root = entry.Object.transform;
-            float distance = Vector3.Distance(view.transform.position, root.position);
-            float proximity = Mathf.InverseLerp(1.5f, 0.35f, distance);
-            root.localScale = paper ? Vector3.one : Vector3.one * Mathf.SmoothStep(1f, 1.08f, proximity);
         }
     }
 
@@ -319,7 +313,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         LogArState();
         UpdateTracking();
         if (paper && !Tracking) corners = 0;
-        if (paper && !board && placed.Count > 0 && !solving)
+        if (!previewStation && !board && placed.Count > 0 && !solving)
         {
             ClearScene();
             RefreshPaperUI();
@@ -404,7 +398,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
     void Place(bool preview)
     {
-        if (paper && preview) return;
+        if (solving || (preview && (paper || board))) return;
         if (paper && !board) { MarkCorner(); return; }
         if (finished) return;
         if (placed.Count > 0 && preview != previewStation)
@@ -432,7 +426,16 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
             return;
         }
 
-        if (!TryCreateModule(aim.Position, aim.Cell, out var root))
+        if (!preview && !board)
+        {
+            LockBoard(aim.Position, Vector3.right);
+            return;
+        }
+
+        previewBuilding = preview;
+        bool created = TryCreateModule(aim.Position, aim.Cell, out var root);
+        previewBuilding = false;
+        if (!created)
         {
             ShowStatus("Не удалось создать модуль.");
             return;
@@ -441,18 +444,6 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         if (placed.Count == 0)
         {
             if (preview) previewOrigin = aim.Position;
-            else if (!paper)
-            {
-                if (anchors && anchors.isActiveAndEnabled && anchors.subsystem?.running == true &&
-                    anchors.descriptor.supportsTrackableAttachments)
-                    anchor = anchors.AttachAnchor(targetPlane, new Pose(aim.Position, Quaternion.identity));
-                if (!anchor)
-                {
-                    Destroy(root);
-                    ShowStatus("Не удалось закрепить станцию. Наведите на центр поверхности и повторите.");
-                    return;
-                }
-            }
             previewStation = preview;
         }
 
@@ -476,8 +467,8 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         var frame = targetPlane.transform.worldToLocalMatrix;
         Vector2 XZ(Vector3 v) => new Vector2(v.x, v.z);
         var center = XZ(frame.MultiplyPoint3x4(position));
-        var right = XZ(frame.MultiplyVector(stationRotation * Vector3.right)) * (CellSize / 2);
-        var forward = XZ(frame.MultiplyVector(stationRotation * Vector3.forward)) * (CellSize / 2);
+        var right = XZ(frame.MultiplyVector(stationRotation * Vector3.right)) * (1.5f * CellSize);
+        var forward = XZ(frame.MultiplyVector(stationRotation * Vector3.forward)) * (1.5f * CellSize);
         int winding = 0;
         for (int i = 0; i < polygon.Length; i++)
             if (!SurfaceFootprint.InsideEdge(polygon[i], polygon[(i + 1) % polygon.Length],
@@ -487,7 +478,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
     AimInfo EvaluateAim(bool preview)
     {
-        if (paper)
+        if (paper || board || solving)
         {
             if (ARSession.state != ARSessionState.SessionTracking)
                 return AimInfo.Blocked(SessionHint(ARSession.state), AimTone.Neutral);
@@ -497,7 +488,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         if (!preview && aim.Valid && !FitsSurface(aim.Position))
         {
             surfacePoint = aim.Position;
-            return AimInfo.Blocked("Клетка выходит за край. Просканируйте поверхность вокруг неё.", AimTone.Warning);
+            return AimInfo.Blocked("Нужно 30 × 30 см. Просканируйте участок шире.", AimTone.Warning);
         }
         return aim;
     }
@@ -532,8 +523,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
         if (!Ready) return AimInfo.Blocked("Удерживайте телефон ровно.", AimTone.Neutral);
         if (finished) return AimInfo.Blocked("Станция готова. Можно осмотреть её со всех сторон.", AimTone.Good);
-        if (placed.Count > 0 && (!surface || !Usable(surface)))
-            return AimInfo.Blocked("Наведите камеру на основание станции. Если плоскость потеряна, нажмите «Заново».", AimTone.Warning);
+
 
         targetPlane = null;
         Vector3 point = default;
@@ -565,62 +555,14 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
             return AimInfo.Blocked("Двигайте камеру вбок. Для стола нажмите «Стол».", AimTone.Neutral);
         }
 
-        if (placed.Count == 0)
-            return selected == 0
-                ? AimInfo.Ready(point, Vector2Int.zero, "Коснитесь сетки или нажмите «Разместить».")
-                : AimInfo.Blocked("Сначала выберите платформу.", AimTone.Warning);
-
-        if (Mathf.Abs(point.y - stationOrigin.y) > SameSurfaceTolerance)
-            return AimInfo.Blocked("Нужна та же поверхность, на которой стоит станция.", AimTone.Warning);
-
-        var offset = Quaternion.Inverse(stationRotation) * (point - stationOrigin);
-        var ideal = new Vector2Int(
-            Mathf.RoundToInt(offset.x / CellSize),
-            Mathf.RoundToInt(offset.z / CellSize));
-        if (!occupied.Contains(ideal) && HasNeighbor(ideal))
-            return AimInfo.Ready(CellPosition(ideal), ideal, "Свободная клетка рядом со станцией. Нажмите «Разместить».");
-
-        if (occupied.Contains(ideal) && Vector3.Distance(point, CellPosition(ideal)) < CellSize * 0.45f)
-            return AimInfo.Blocked("Эта ячейка занята.", AimTone.Warning);
-        if (TrySnapToFreeCell(offset, out var snapped))
-            return AimInfo.Ready(CellPosition(snapped), snapped, "Свободная клетка рядом со станцией. Нажмите «Разместить».");
-
-        if (occupied.Contains(ideal))
-            return AimInfo.Blocked("Эта ячейка занята. Наведите прицел на свободное место рядом со станцией.",
-                AimTone.Warning);
-        return AimInfo.Blocked("Наведите прицел на свободную клетку рядом со станцией.", AimTone.Warning);
+        float height = view.transform.position.y - point.y;
+        if (height < 0.15f || height > 2f)
+            return AimInfo.Blocked("Проверьте высоту поверхности или выберите «Стол».", AimTone.Warning);
+        return AimInfo.Ready(point, Vector2Int.zero, $"До плоскости по высоте {height*100:F0} см. Закрепите поле.");
     }
 
     static bool Usable(ARPlane plane) => plane.alignment == PlaneAlignment.HorizontalUp &&
         plane.trackingState == TrackingState.Tracking && !plane.subsumedBy;
-
-    bool TrySnapToFreeCell(Vector3 point, out Vector2Int cell)
-    {
-        cell = default;
-        float best = SnapTolerance;
-        bool found = false;
-        float x = point.x;
-        float z = point.z;
-        foreach (var entry in placed)
-        {
-            foreach (var direction in Neighbors)
-            {
-                var candidate = entry.Cell + direction;
-                if (occupied.Contains(candidate))
-                    continue;
-                float dx = x - candidate.x * CellSize;
-                float dz = z - candidate.y * CellSize;
-                float distance = Mathf.Sqrt(dx * dx + dz * dz);
-                if (distance < best)
-                {
-                    best = distance;
-                    cell = candidate;
-                    found = true;
-                }
-            }
-        }
-        return found;
-    }
 
     Vector3 CellPosition(Vector2Int cell)
     {
@@ -716,7 +658,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         occupied.RemoveObjectAt(placed[last].Cell);
         placed.RemoveAt(last);
         SavePaper();
-        if (!paper && placed.Count == 0)
+        if (previewStation && placed.Count == 0)
             ReleaseStation();
         ShowStatus("Последний модуль убран.");
         UpdateMission();
