@@ -115,6 +115,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
     void OnDisable()
     {
+        ClearFrame();
         ShowSurface(null);
         trackingSince = -1;
         candidate = null;
@@ -312,7 +313,11 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         UpdateSafeArea();
         LogArState();
         UpdateTracking();
-        if (paper && !Tracking) corners = 0;
+        if (corners > 0 && (!Tracking || frameSize.x != Screen.width || frameSize.y != Screen.height))
+        {
+            ClearFrame();
+            ShowStatus("Кадр сброшен. Повторите разметку.");
+        }
         if (!previewStation && !board && placed.Count > 0 && !solving)
         {
             ClearScene();
@@ -399,7 +404,12 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
     void Place(bool preview)
     {
         if (solving || (preview && (paper || board))) return;
-        if (paper && !board) { MarkCorner(); return; }
+        if (paper && !board)
+        {
+            if (corners > 0 && !dragging) ShowStatus("Коснитесь нужной точки на стоп-кадре.");
+            else MarkCorner();
+            return;
+        }
         if (finished) return;
         if (placed.Count > 0 && preview != previewStation)
         {
@@ -644,7 +654,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
     {
         if (paper && !board && corners > 0)
         {
-            corners--;
+            if (--corners == 0) ClearFrame();
             statusHoldUntil = 0;
             return;
         }
@@ -668,7 +678,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
     {
         generation++;
         solving = false;
-        corners = 0;
+        ClearFrame();
         if (boardMaterial) Destroy(boardMaterial);
         board = null;
         surface = candidate = null;

@@ -13,8 +13,54 @@ public sealed partial class SpaceMissionArPrototype
     Text widthText, preset;
     readonly RectTransform[] dots = new RectTransform[2];
 
+    RawImage still;
+    Vector3 eye, bottomLeft, horizontal, vertical;
+    Vector2Int frameSize;
+    bool capturing;
+
+    System.Collections.IEnumerator FreezeTable(Vector2 pixel)
+    {
+        capturing = true;
+        int token = generation;
+        yield return new WaitForEndOfFrame();
+        capturing = false;
+        if (token != generation || !paper || !Ready || corners != 0) yield break;
+        // Keep only the rendered camera area between the HUD panels, in memory.
+        var lower = controls.TransformPoint(new Vector3(0, controls.rect.yMax, 0));
+        var upper = header.TransformPoint(new Vector3(0, header.rect.yMin, 0));
+        int bottom = Mathf.Clamp(Mathf.CeilToInt(lower.y), 0, Screen.height);
+        int height = Mathf.Min(Screen.height, Mathf.FloorToInt(upper.y)) - bottom;
+        if (height <= 0) yield break;
+        frameSize = new Vector2Int(Screen.width, Screen.height);
+        eye = view.transform.position;
+        bottomLeft = view.ScreenToWorldPoint(new Vector3(0,0,1));
+        horizontal = (view.ScreenToWorldPoint(new Vector3(Screen.width,0,1))-bottomLeft)/Screen.width;
+        vertical = (view.ScreenToWorldPoint(new Vector3(0,Screen.height,1))-bottomLeft)/Screen.height;
+        var image = new Texture2D(Screen.width, height, TextureFormat.RGB24, false);
+        image.ReadPixels(new Rect(0,bottom,Screen.width,height), 0, 0, false);
+        image.Apply(false,true);
+        still.texture = image;
+        Fit(still.rectTransform,0,1,(float)bottom/Screen.height,(float)(bottom+height)/Screen.height,0);
+        still.gameObject.SetActive(true);
+        RecordPoint(pixel);
+    }
+
+    void ClearFrame()
+    {
+        if (still && still.texture)
+        {
+            Destroy(still.texture);
+            still.texture = null;
+            still.gameObject.SetActive(false);
+        }
+        corners = 0;
+    }
+
     void SetupTableUI()
     {
+        still = Element("Table still",safe.parent).gameObject.AddComponent<RawImage>();
+        still.raycastTarget = false;
+        still.gameObject.SetActive(false);
         widthCm = Mathf.Clamp(PlayerPrefs.GetInt("TableWidth", 60), 15, 200);
         settings = Element("Table measurements", controls);
         Fit(settings, 0, 0.73f, 0.5f, 1, 0);
@@ -24,7 +70,7 @@ public sealed partial class SpaceMissionArPrototype
         preset = AddButton(settings, "A4", 0.76f, 1, 0, 1, () =>
         {
             if (solving) return;
-            corners = 0;
+            ClearFrame();
             table = !table;
             RefreshPaperUI();
         }).GetComponentInChildren<Text>();
@@ -106,11 +152,11 @@ public sealed partial class SpaceMissionArPrototype
         if (table)
         {
             if (corners == 0) return "1/3 · Коснитесь стола слева у ближнего края.";
-            if (corners == 1) return $"2/3 · Отметьте точку справа через {widthCm} см.";
+            if (corners == 1) return $"Стоп-кадр · 2/3 · Справа через {widthCm} см.";
             return "3/3 · Отметьте дальнюю точку напротив первой.";
         }
         if (corners == 0) return "A4 горизонтально. Коснитесь нижнего левого угла листа.";
-        if (corners == 1) return "2/3 · Коснитесь нижнего правого угла листа.";
+        if (corners == 1) return "Стоп-кадр · 2/3 · Нижний правый угол.";
         return "3/3 · Коснитесь верхнего левого угла листа.";
     }
 
@@ -121,17 +167,24 @@ public sealed partial class SpaceMissionArPrototype
             ShowStatus("Дождитесь отслеживания. Снимайте стол сверху.");
             return;
         }
+        if (capturing) return;
+        if (corners == 0) StartCoroutine(FreezeTable(AimPixel));
+        else RecordPoint(AimPixel);
+    }
+
+    void RecordPoint(Vector2 pixel)
+    {
         if (corners < 2)
         {
             var dot = dots[corners];
-            dot.anchorMin = dot.anchorMax = new Vector2(AimPixel.x/Screen.width, AimPixel.y/Screen.height);
+            dot.anchorMin = dot.anchorMax = new Vector2(pixel.x/Screen.width, pixel.y/Screen.height);
             dot.anchoredPosition = Vector2.zero;
         }
-        Debug.Log($"[SpaceMission] table={table} corner={corners+1} pixel={AimPixel}");
-        samples[corners++] = view.ScreenPointToRay(AimPixel);
+        Debug.Log($"[SpaceMission] table={table} corner={corners+1} pixel={pixel}");
+        samples[corners++] = new Ray(eye,bottomLeft + horizontal * pixel.x + vertical * pixel.y - eye);
         statusHoldUntil = 0;
         if (corners < 3) return;
-        corners = 0;
+        ClearFrame();
         Vector3 center, right;
         float depth = 0;
         bool valid = table
