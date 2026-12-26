@@ -40,6 +40,7 @@ Shader "SpaceMission/PlaneGrid"
                 float3 worldNormal : TEXCOORD1;
             };
 
+            float4x4 _MissionWorldToGrid;
             float4 _MissionTarget;
             fixed4 _GhostColor;
             fixed4 _FillColor;
@@ -71,7 +72,7 @@ Shader "SpaceMission/PlaneGrid"
                 float fade = (1.0 - smoothstep(_FadeStart, _FadeEnd, dist)) * up;
                 clip(fade - 0.001);
 
-                float2 coord = i.worldPos.xz / max(_GridSize, 0.01);
+                float2 coord = mul(_MissionWorldToGrid, float4(i.worldPos, 1)).xz / max(_GridSize, 0.01) + 0.5;
                 float2 deriv = max(fwidth(coord), float2(1e-4, 1e-4));
                 float2 cell = abs(frac(coord - 0.5) - 0.5) / deriv;
                 float gridLine = 1.0 - saturate(min(cell.x, cell.y) * 0.55);

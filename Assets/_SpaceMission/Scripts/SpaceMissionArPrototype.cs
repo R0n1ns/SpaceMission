@@ -51,10 +51,61 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
     Vector3 previewOrigin;
     ARAnchorManager anchors;
     ARAnchor anchor;
-    ARPlane targetPlane;
+    ARPlane targetPlane, surface, candidate;
+    float candidateSince, candidateHeight, trackingSince = -1;
+    bool finished;
+    static readonly int GridFrame = Shader.PropertyToID("_MissionWorldToGrid");
+
+    // Follow ARCore plane merges without selecting another table at the same height.
+    static ARPlane ParentPlane(ARPlane plane)
+    {
+        while (plane && plane.subsumedBy) plane = plane.subsumedBy;
+        return plane;
+    }
+
+    bool Tracking => ARSession.state == ARSessionState.SessionTracking &&
+        (placed.Count == 0 || (anchor && anchor.trackingState == TrackingState.Tracking));
+
+    void UpdateTracking()
+    {
+        surface = ParentPlane(surface);
+        if (!Tracking)
+        {
+            trackingSince = -1;
+            candidate = null;
+            if (placed.Count == 0) surface = null;
+        }
+        else if (trackingSince < 0) trackingSince = Time.unscaledTime;
+    }
+
+    bool Ready => Tracking && trackingSince >= 0 && Time.unscaledTime - trackingSince >= 0.4f;
+
+    void ShowSurface(ARPlane visible)
+    {
+        if (!planes) return;
+        foreach (var plane in planes.trackables)
+            if (plane.TryGetComponent<MeshRenderer>(out var mesh))
+                mesh.forceRenderingOff = plane != visible || !Usable(plane);
+    }
+
+    bool ConfirmSurface(ARPlane hit)
+    {
+        if (placed.Count > 0) return surface == hit;
+        if (surface == hit) { candidate = null; return true; }
+        if (candidate != hit || Mathf.Abs(candidateHeight - hit.center.y) > 0.025f)
+        {
+            candidate = hit;
+            candidateHeight = hit.center.y;
+            candidateSince = Time.unscaledTime;
+        }
+        if (Time.unscaledTime - candidateSince < 0.45f) return false;
+        surface = hit;
+        candidate = null;
+        return true;
+    }
     Camera view;
     Vector3 stationOrigin => anchor ? anchor.transform.position : previewOrigin;
-    Quaternion stationRotation => anchor ? Quaternion.Euler(0, anchor.transform.eulerAngles.y, 0) : Quaternion.identity;
+    Quaternion stationRotation => anchor ? anchor.transform.rotation : Quaternion.identity;
     static readonly int Target = Shader.PropertyToID("_MissionTarget");
 
     // Adapted from SunnyValleyStudio PreviewSystem.cs (MIT, ThirdParty/Placement).
@@ -65,6 +116,9 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
     void OnDisable()
     {
+        ShowSurface(null);
+        trackingSince = -1;
+        candidate = null;
         Shader.SetGlobalVector(Target, Vector4.zero);
         if (previewObject) previewObject.SetActive(false);
         dragging = false;
@@ -193,8 +247,9 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
     void LateUpdate()
     {
-        if (!view || !anchor || anchor.trackingState != TrackingState.Tracking ||
-            ARSession.state != ARSessionState.SessionTracking) return;
+        ShowSurface(Ready && !finished && !previewStation ? surface : null);
+        Shader.SetGlobalMatrix(GridFrame, anchor ? anchor.transform.worldToLocalMatrix : Matrix4x4.identity);
+        if (!view || !anchor || !Ready) return;
 
         // Scale around the base of each module. 0.92 * 1.08 still fits one cell.
         foreach (var entry in placed)
@@ -253,6 +308,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
     {
         UpdateSafeArea();
         LogArState();
+        UpdateTracking();
         ReadPlacementTouch();
 
         targetPlane = null;
@@ -330,6 +386,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
     void Place(bool preview)
     {
+        if (finished) return;
         if (placed.Count > 0 && preview != previewStation)
         {
             ShowStatus("Начните заново, чтобы сменить режим размещения.");
@@ -408,6 +465,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
             return AimInfo.Ready(CellPosition(next), next, "Режим пробы: нажмите «Разместить».");
         }
 
+        if (finished) return AimInfo.Blocked("Станция готова. Можно осмотреть её со всех сторон.", AimTone.Good);
         var state = ARSession.state;
         if (state != ARSessionState.SessionTracking)
             return AimInfo.Blocked(SessionHint(state), AimTone.Neutral);
@@ -418,6 +476,10 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         if (placed.Count > 0 && (!anchor || anchor.trackingState != TrackingState.Tracking))
             return AimInfo.Blocked("Вернитесь к станции и медленно проведите камерой над ней.", AimTone.Warning);
 
+        if (!Ready) return AimInfo.Blocked("Удерживайте телефон ровно.", AimTone.Neutral);
+        if (placed.Count > 0 && (!surface || !Usable(surface)))
+            return AimInfo.Blocked("Наведите камеру на основание станции. Если плоскость потеряна, нажмите «Заново».", AimTone.Warning);
+
         targetPlane = null;
         Vector3 point = default;
         if (raycasts.Raycast(AimPixel, hits,
@@ -426,6 +488,9 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
             foreach (var hit in hits)
             {
                 if (hit.trackable is not ARPlane plane || !Usable(plane)) continue;
+                if (!ConfirmSurface(plane))
+                    return AimInfo.Blocked(placed.Count > 0 ? "Наведите на сетку станции." :
+                        "Удерживайте прицел на одной поверхности.", AimTone.Neutral);
                 targetPlane = plane;
                 surfacePoint = point = hit.pose.position;
                 break;
@@ -434,11 +499,13 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
         if (!targetPlane)
         {
+            candidate = null;
+            if (placed.Count > 0) return AimInfo.Blocked("Наведите на сетку станции.", AimTone.Neutral);
             var best = LargestSurface();
             if (best)
             {
                 var size = best.size;
-                return AimInfo.Blocked($"Коснитесь сетки. Крупнейшая поверхность {size.x:F1} × {size.y:F1} м.", AimTone.Neutral);
+                return AimInfo.Blocked($"Наведите на поверхность {size.x:F1} × {size.y:F1} м.", AimTone.Neutral);
             }
             return AimInfo.Blocked("Медленно двигайте телефон вбок над освещённым столом с узором.", AimTone.Neutral);
         }
@@ -584,7 +651,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
             return;
         }
         int last = placed.Count - 1;
-        Destroy(placed[last].Object);
+        if (placed[last].Object) Destroy(placed[last].Object);
         occupied.RemoveObjectAt(placed[last].Cell);
         placed.RemoveAt(last);
         if (placed.Count == 0)
@@ -595,6 +662,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
 
     void ReleaseStation()
     {
+        surface = candidate = null;
         if (anchor) Destroy(anchor.gameObject);
         anchor = null;
         previewStation = false;
@@ -625,7 +693,8 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
                 complete++;
 
         count.text = $"{complete}/{ModuleNames.Length}";
-        if (complete == ModuleNames.Length)
+        finished = complete == ModuleNames.Length;
+        if (finished)
             objective.text = "Миссия выполнена. Станция готова.";
         else if (complete == 0)
             objective.text = "Разместите платформу.";

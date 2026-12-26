@@ -27,7 +27,7 @@ Material:
     m_Floats:
     - _FadeEnd: 7
     - _FadeStart: 3.5
-    - _GridSize: 0.17
+    - _GridSize: 0.34
     - _LineSharpness: 1.2
     - _MinNormalY: 0.8
     m_Colors:
