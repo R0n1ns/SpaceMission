@@ -11,6 +11,25 @@ static class GridChecks
 
     static void Main()
     {
+        foreach (bool reverse in new[] { false, true })
+        {
+            Vector2[] outline = { new(-1,-1), new(1,-1), new(1,1), new(-1,1) };
+            if (reverse) Array.Reverse(outline);
+            bool Fits(float x, float y, float axis, float diagonal)
+            {
+                int winding = 0;
+                for (int i = 0; i < 4; i++)
+                    if (!SurfaceFootprint.InsideEdge(outline[i], outline[(i+1)%4],
+                            new Vector2(x,y), new Vector2(axis,diagonal), new Vector2(-diagonal,axis),
+                            ref winding)) return false;
+                return true;
+            }
+            Check(Fits(0.8f,0,0.17f,0), "Valid cell rejected");
+            Check(!Fits(0.9f,0,0.17f,0), "Overhang accepted");
+            Check(!Fits(0.8f,0,0.12f,0.12f), "Rotated corner accepted");
+            Check(!Fits(0,-2,0.17f,0), "Outside polygon accepted");
+        }
+        Console.WriteLine("PASS: plane edges, rotation, both windings");
         var grid = new MissionGridData();
         var cells = new[] { Vector2Int.zero, Vector2Int.right, Vector2Int.down, Vector2Int.left };
         for (int i = 0; i < cells.Length; i++)

@@ -6,7 +6,7 @@ New-Item -ItemType Directory -Path $temp | Out-Null
 $mono = "$Data/MonoBleedingEdge"
 $csc = (Get-ChildItem "$Data/DotNetSdk/sdk/*/Roslyn/bincore/csc.dll" | Select-Object -First 1).FullName
 Copy-Item "$Data/Managed/UnityEngine/UnityEngine.CoreModule.dll","$Data/Managed/UnityEngine/UnityEngine.ScriptingModule.dll" $temp
-& "$Data/DotNetSdk/dotnet.exe" $csc /nologo /nostdlib "/r:$mono/lib/mono/4.5/mscorlib.dll" "/r:$mono/lib/mono/4.5/Facades/netstandard.dll" "/r:$temp/UnityEngine.CoreModule.dll" "/out:$temp/GridChecks.exe" "$root/Assets/_SpaceMission/Scripts/MissionGridData.cs" "$PSScriptRoot/GridChecks.cs"
+& "$Data/DotNetSdk/dotnet.exe" $csc /nologo /nostdlib "/r:$mono/lib/mono/4.5/mscorlib.dll" "/r:$mono/lib/mono/4.5/Facades/netstandard.dll" "/r:$temp/UnityEngine.CoreModule.dll" "/out:$temp/GridChecks.exe" "$root/Assets/_SpaceMission/Scripts/MissionGridData.cs" "$root/Assets/_SpaceMission/Scripts/SurfaceFootprint.cs" "$PSScriptRoot/GridChecks.cs"
 if ($LASTEXITCODE) { throw 'Compilation failed' }
 & "$mono/bin/mono.exe" "$temp/GridChecks.exe"
 if ($LASTEXITCODE) { throw 'Grid checks failed' }
