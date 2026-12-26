@@ -30,6 +30,20 @@ static class GridChecks
             Check(!Fits(0,-2,0.17f,0), "Outside polygon accepted");
         }
         Console.WriteLine("PASS: plane edges, rotation, both windings");
+        foreach (float height in new[] { 0.32f, 0.65f, 1.1f })
+        {
+            var origin = new Vector3(0, height, -0.12f);
+            var left = new Vector3(-0.1485f, 0, -0.105f);
+            var a = new Ray(origin, left - origin);
+            var moved = origin + new Vector3(0.025f, 0.015f, 0);
+            var b = new Ray(moved, left + Vector3.right * 0.297f - moved);
+            var c = new Ray(origin, left + Vector3.forward * 0.21f - origin);
+            Check(PaperCalibration.Solve(a,b,c,out var center,out var axis)
+                && center.magnitude < 0.002f && axis.x > 0.99f, "Wrong paper pose");
+            Check(!PaperCalibration.Solve(a,c,b,out _,out _), "Reversed corners accepted");
+            Check(!PaperCalibration.Solve(a,b,b,out _,out _), "Duplicate corners accepted");
+        }
+        Console.WriteLine("PASS: A4 height, camera movement, corner order and duplicates");
         var grid = new MissionGridData();
         var cells = new[] { Vector2Int.zero, Vector2Int.right, Vector2Int.down, Vector2Int.left };
         for (int i = 0; i < cells.Length; i++)
