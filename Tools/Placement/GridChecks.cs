@@ -44,6 +44,20 @@ static class GridChecks
             Check(!PaperCalibration.Solve(a,b,b,out _,out _), "Duplicate corners accepted");
         }
         Console.WriteLine("PASS: A4 height, camera movement, corner order and duplicates");
+        foreach (float width in new[] { 0.25f, 0.60f, 1.20f })
+        {
+            var eye = new Vector3(0, 0.68f, -0.2f);
+            var edge = new Vector3(-width/2, 0, -0.18f);
+            var moved = eye + Vector3.right * 0.02f;
+            var a = new Ray(eye, edge-eye);
+            var b = new Ray(moved, edge + Vector3.right * width - moved);
+            var c = new Ray(eye, edge + Vector3.forward * 0.36f - eye);
+            Check(PaperCalibration.Table(a,b,c,width,out var center,out _,out float depth)
+                && center.magnitude < 0.002f && Mathf.Abs(depth-0.36f)<0.002f, "Wrong table pose");
+            Check(!PaperCalibration.Table(a,b,b,width,out _,out _,out _), "Zero depth accepted");
+            Check(!PaperCalibration.Table(b,a,c,width,out _,out _,out _), "Reversed edge accepted");
+        }
+        Console.WriteLine("PASS: arbitrary table widths, depth, camera motion and invalid points");
         var grid = new MissionGridData();
         var cells = new[] { Vector2Int.zero, Vector2Int.right, Vector2Int.down, Vector2Int.left };
         for (int i = 0; i < cells.Length; i++)
