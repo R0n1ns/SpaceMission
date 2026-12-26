@@ -249,12 +249,15 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
     {
         ShowSurface(Ready && !finished && !previewStation ? surface : null);
         Shader.SetGlobalMatrix(GridFrame, anchor ? anchor.transform.worldToLocalMatrix : Matrix4x4.identity);
-        if (!view || !anchor || !Ready) return;
+        if (!view || !anchor) return;
+        bool show = Ready;
 
         // Scale around the base of each module. 0.92 * 1.08 still fits one cell.
         foreach (var entry in placed)
         {
             if (!entry.Object) continue;
+            if (entry.Object.activeSelf != show) entry.Object.SetActive(show);
+            if (!show) continue;
             var root = entry.Object.transform;
             float distance = Vector3.Distance(view.transform.position, root.position);
             float proximity = Mathf.InverseLerp(1.5f, 0.35f, distance);
@@ -448,7 +451,34 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
         UpdateMission();
     }
 
+    bool FitsSurface(Vector3 position)
+    {
+        var polygon = targetPlane.boundary;
+        if (!polygon.IsCreated || polygon.Length < 3) return false;
+        var frame = targetPlane.transform.worldToLocalMatrix;
+        Vector2 XZ(Vector3 v) => new Vector2(v.x, v.z);
+        var center = XZ(frame.MultiplyPoint3x4(position));
+        var right = XZ(frame.MultiplyVector(stationRotation * Vector3.right)) * (CellSize / 2);
+        var forward = XZ(frame.MultiplyVector(stationRotation * Vector3.forward)) * (CellSize / 2);
+        int winding = 0;
+        for (int i = 0; i < polygon.Length; i++)
+            if (!SurfaceFootprint.InsideEdge(polygon[i], polygon[(i + 1) % polygon.Length],
+                    center, right, forward, ref winding)) return false;
+        return winding != 0;
+    }
+
     AimInfo EvaluateAim(bool preview)
+    {
+        var aim = FindCell(preview);
+        if (!preview && aim.Valid && !FitsSurface(aim.Position))
+        {
+            surfacePoint = aim.Position;
+            return AimInfo.Blocked("Клетка выходит за край. Просканируйте поверхность вокруг неё.", AimTone.Warning);
+        }
+        return aim;
+    }
+
+    AimInfo FindCell(bool preview)
     {
         if (preview)
         {
@@ -465,7 +495,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
             return AimInfo.Ready(CellPosition(next), next, "Режим пробы: нажмите «Разместить».");
         }
 
-        if (finished) return AimInfo.Blocked("Станция готова. Можно осмотреть её со всех сторон.", AimTone.Good);
+
         var state = ARSession.state;
         if (state != ARSessionState.SessionTracking)
             return AimInfo.Blocked(SessionHint(state), AimTone.Neutral);
@@ -477,6 +507,7 @@ public sealed class SpaceMissionArPrototype : MonoBehaviour
             return AimInfo.Blocked("Вернитесь к станции и медленно проведите камерой над ней.", AimTone.Warning);
 
         if (!Ready) return AimInfo.Blocked("Удерживайте телефон ровно.", AimTone.Neutral);
+        if (finished) return AimInfo.Blocked("Станция готова. Можно осмотреть её со всех сторон.", AimTone.Good);
         if (placed.Count > 0 && (!surface || !Usable(surface)))
             return AimInfo.Blocked("Наведите камеру на основание станции. Если плоскость потеряна, нажмите «Заново».", AimTone.Warning);
 
