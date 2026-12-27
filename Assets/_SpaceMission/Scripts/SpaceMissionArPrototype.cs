@@ -350,8 +350,16 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
             status.text = aim.Hint;
     }
 
+    float nextProbe;
     void LogArState()
     {
+        if (view && Time.unscaledTime >= nextProbe)
+        {
+            nextProbe = Time.unscaledTime + 0.5f;
+            var cameraPose = view.transform;
+            string field = anchor ? $"anchor={anchor.trackableId}/{anchor.trackingState} center={stationOrigin:F4} rot={stationRotation:F4} screen={view.WorldToScreenPoint(stationOrigin)} edge={view.WorldToScreenPoint(CellPosition(Vector2Int.right))} step={CellSize:F4}" : "scanning";
+            Debug.Log($"[SpaceMission] camera={cameraPose.position:F4} rot={cameraPose.rotation:F4} planeY={surface?.center.y:F4} {field}");
+        }
         var state = ARSession.state;
         int planeCount = planes != null ? planes.trackables.count : -1;
         if (state == lastLoggedState && planeCount == lastLoggedPlaneCount)
