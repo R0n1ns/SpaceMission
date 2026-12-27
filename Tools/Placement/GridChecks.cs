@@ -11,6 +11,30 @@ static class GridChecks
 
     static void Main()
     {
+        Vector2[] corners = { new(0,0),new(.7f,0),new(.7f,.5f),new(0,.5f) };
+        void Permute(int index)
+        {
+            if (index == 4)
+            {
+                var field = StationField.Fit(corners, .2f, true);
+                Check(field != null && field.Cells.Count == 35 && field.Starts.Count == 35, "all full cells");
+                Check(field.Preferred == Vector2Int.zero, "central suggestion");
+                return;
+            }
+            for (int i=index; i<4; i++)
+            {
+                (corners[index],corners[i]) = (corners[i],corners[index]);
+                Permute(index+1);
+                (corners[index],corners[i]) = (corners[i],corners[index]);
+            }
+        }
+        Permute(0);
+        Check(StationField.Fit(corners,0,true,new[]{ new Vector2Int(0,6) }).Step < .1f,"resize to restore");
+        corners[2] = new Vector2(.1f,.1f);
+        Check(StationField.Fit(corners,0,true)==null,"interior corner");
+        corners[2] = corners[1];
+        Check(StationField.Fit(corners,0,true)==null,"duplicate corner");
+        Console.WriteLine("Field permutations, fitting and invalid corners passed");
         foreach (bool reverse in new[] { false, true })
         {
             Vector2[] outline = { new(-1,-1), new(1,-1), new(1,1), new(-1,1) };
