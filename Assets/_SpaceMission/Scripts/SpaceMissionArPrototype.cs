@@ -87,19 +87,42 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
                 mesh.forceRenderingOff = plane != visible || !Usable(plane);
     }
 
-    bool ConfirmSurface(ARPlane hit)
+    AROcclusionManager depth;
+    readonly List<ARRaycastHit> depths = new();
+    Vector3 firstEye;
+    float lastSample, baseline, depthError;
+    bool depthActive;
+
+    bool ConfirmSurface(ARPlane hit, Vector3 point)
     {
-        if (placed.Count > 0) return surface == hit;
-        if (surface == hit) { candidate = null; return true; }
-        if (candidate != hit || Mathf.Abs(candidateHeight - hit.center.y) > 0.025f)
+        float now = Time.unscaledTime;
+        var eye = view.transform.position;
+        bool useDepth = depth && depth.currentEnvironmentDepthMode != EnvironmentDepthMode.Disabled;
+        depthError = -1;
+        if (useDepth)
+        {
+            if (!raycasts.Raycast(AimPixel, depths, TrackableType.Depth) ||
+                (depthError = Vector3.Distance(depths[0].pose.position, point)) > 0.035f)
+            {
+                candidate = null;
+                return false;
+            }
+        }
+        if (candidate != hit || depthActive != useDepth || now - lastSample > 0.25f ||
+            Mathf.Abs(candidateHeight - point.y) > 0.008f)
         {
             candidate = hit;
-            candidateHeight = hit.center.y;
-            candidateSince = Time.unscaledTime;
+            candidateSince = now;
+            candidateHeight = point.y;
+            depthActive = useDepth;
+            baseline = 0;
+            firstEye = eye;
         }
-        if (Time.unscaledTime - candidateSince < 0.45f) return false;
+        lastSample = now;
+        baseline = Mathf.Max(baseline, Vector3.ProjectOnPlane(eye-firstEye, Vector3.up).magnitude);
+        if (now - candidateSince < (useDepth ? 0.8f : 1.5f) || baseline < (useDepth ? 0.06f : 0.14f))
+            return false;
         surface = hit;
-        candidate = null;
         return true;
     }
     Camera view;
@@ -193,7 +216,13 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         raycasts = FindAnyObjectByType<ARRaycastManager>();
         planes = FindAnyObjectByType<ARPlaneManager>();
         view = Camera.main;
-        if (view) view.nearClipPlane = 0.02f;
+        if (view)
+        {
+            view.nearClipPlane = 0.02f;
+            depth = view.GetComponent<AROcclusionManager>();
+            if (!depth) depth = view.gameObject.AddComponent<AROcclusionManager>();
+            depth.requestedEnvironmentDepthMode = EnvironmentDepthMode.Fastest;
+        }
         if (planes)
         {
             planes.requestedDetectionMode = PlaneDetectionMode.Horizontal;
@@ -358,7 +387,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
             nextProbe = Time.unscaledTime + 0.5f;
             var cameraPose = view.transform;
             string field = anchor ? $"anchor={anchor.trackableId}/{anchor.trackingState} center={stationOrigin:F4} rot={stationRotation:F4} screen={view.WorldToScreenPoint(stationOrigin)} edge={view.WorldToScreenPoint(CellPosition(Vector2Int.right))} step={CellSize:F4}" : "scanning";
-            Debug.Log($"[SpaceMission] camera={cameraPose.position:F4} rot={cameraPose.rotation:F4} planeY={surface?.center.y:F4} {field}");
+            Debug.Log($"[SpaceMission] camera={cameraPose.position:F4} rot={cameraPose.rotation:F4} depth={depth?.currentEnvironmentDepthMode} error={depthError:F3} travel={baseline:F3} planeY={surface?.center.y:F4} {field}");
         }
         var state = ARSession.state;
         int planeCount = planes != null ? planes.trackables.count : -1;
@@ -551,9 +580,9 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
             foreach (var hit in hits)
             {
                 if (hit.trackable is not ARPlane plane || !Usable(plane)) continue;
-                if (!ConfirmSurface(plane))
+                if (!ConfirmSurface(plane, hit.pose.position))
                     return AimInfo.Blocked(placed.Count > 0 ? "Наведите на сетку станции." :
-                        "Удерживайте прицел на одной поверхности.", AimTone.Neutral);
+                        "Медленно сместите телефон вбок над столом.", AimTone.Neutral);
                 targetPlane = plane;
                 surfacePoint = point = hit.pose.position;
                 break;
