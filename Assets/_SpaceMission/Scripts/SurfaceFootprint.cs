@@ -18,3 +18,34 @@ internal static class SurfaceFootprint
         return side == winding && Mathf.Abs(distance) >= radius;
     }
 }
+
+// Session timestamps are in seconds. Distances are in Unity world metres.
+internal sealed class SurfaceHistory
+{
+    internal int Samples { get; private set; }
+    internal float Travel { get; private set; }
+    float start, last, elevation;
+    Vector3 origin;
+
+    internal static bool PoseJump(float elapsed,float distance) =>
+        elapsed >= 0 && distance > .12f+3f*elapsed;
+
+    internal bool Observe(bool same,float now,Vector3 eye,float height)
+    {
+        if (!same || Samples == 0 || now-last > .45f || Mathf.Abs(elevation-height) > .008f)
+        {
+            start = last = now;
+            elevation = height;
+            origin = eye;
+            Travel = 0;
+            Samples = 1;
+            return false;
+        }
+        if (now > last) Samples++;
+        last = now;
+        var delta = eye-origin;
+        delta.y = 0;
+        Travel = Mathf.Max(Travel,delta.magnitude);
+        return Samples >= 8 && now-start >= 1.2f && Travel >= .12f;
+    }
+}

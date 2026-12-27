@@ -51,7 +51,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
     ARAnchorManager anchors;
     ARAnchor anchor;
     ARPlane surface, candidate;
-    float candidateSince, candidateHeight, trackingSince = -1;
+    float trackingSince = -1;
     bool finished;
     static readonly int GridFrame = Shader.PropertyToID("_MissionWorldToGrid");
 
@@ -109,7 +109,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         bool running = ARSession.state == ARSessionState.SessionTracking;
         bool stale = lastFrame < 0 || now-lastFrame > .45f;
         bool jump = running && lastPoseTime >= 0 &&
-            Vector3.Distance(view.transform.position,previousEye) > .12f+3f*(now-lastPoseTime);
+            SurfaceHistory.PoseJump(now-lastPoseTime,Vector3.Distance(view.transform.position,previousEye));
         previousEye = view.transform.position;
         lastPoseTime = running ? now : -1;
         if (!running || stale)
@@ -171,27 +171,13 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
                 mesh.forceRenderingOff = plane != visible || !Usable(plane);
     }
 
-    Vector3 firstEye;
-    float lastSample, baseline;
-    int observations;
+    readonly SurfaceHistory history = new();
 
     bool ConfirmSurface(ARPlane hit, Vector3 point)
     {
-        float now = Time.unscaledTime;
-        var eye = view.transform.position;
-        if (candidate != hit || now-lastSample > .45f || Mathf.Abs(candidateHeight-point.y) > .008f)
-        {
-            candidate = hit;
-            candidateSince = now;
-            candidateHeight = point.y;
-            firstEye = eye;
-            baseline = 0;
-            observations = 0;
-        }
-        if (now > lastSample) observations++;
-        lastSample = now;
-        baseline = Mathf.Max(baseline,Vector3.ProjectOnPlane(eye-firstEye,Vector3.up).magnitude);
-        if (observations < 8 || now-candidateSince < 1.2f || baseline < .12f) return false;
+        bool stable = history.Observe(hit == candidate,Time.unscaledTime,view.transform.position,point.y);
+        candidate = hit;
+        if (!stable) return false;
         surface = hit;
         return true;
     }
@@ -460,7 +446,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
             nextProbe = Time.unscaledTime + 1f;
             var cameraPose = view.transform;
             string field = anchor ? $"anchor={anchor.trackableId}/{anchor.trackingState} center={stationOrigin:F4} rot={stationRotation:F4} screen={view.WorldToScreenPoint(stationOrigin)} edge={view.WorldToScreenPoint(CellPosition(Vector2Int.right))} step={CellSize:F4}" : "scanning";
-            Debug.Log($"[SpaceMission] t={Time.unscaledTime:F3} plane={surface?.trackableId} camera={cameraPose.position:F4} rot={cameraPose.rotation:F4} rssMB={residentMb} age={Time.realtimeSinceStartup-lastFrame:F3} samples={observations} travel={baseline:F3} planeY={surface?.center.y:F4} {field}");
+            Debug.Log($"[SpaceMission] t={Time.unscaledTime:F3} plane={surface?.trackableId} camera={cameraPose.position:F4} rot={cameraPose.rotation:F4} rssMB={residentMb} age={Time.realtimeSinceStartup-lastFrame:F3} samples={history.Samples} travel={history.Travel:F3} planeY={surface?.center.y:F4} {field}");
         }
         var state = ARSession.state;
         int planeCount = planes != null ? planes.trackables.count : -1;

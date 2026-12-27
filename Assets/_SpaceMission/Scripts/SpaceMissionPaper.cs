@@ -180,7 +180,9 @@ public sealed partial class SpaceMissionArPrototype
                 if (height < .18f || height > 1.1f)
                     return AimInfo.Blocked("Высота 18–110 см. Проверьте, где стол.", AimTone.Warning);
                 if (!ConfirmSurface(plane,point))
-                    return AimInfo.Blocked("Ведите телефон вбок, удерживая стол в кадре.", AimTone.Neutral);
+                    return AimInfo.Blocked(history.Travel < .12f ?
+                        $"Ведите вбок над столом · {history.Travel*100:F0}/12 см" :
+                        "Удерживайте прицел на столе.", AimTone.Neutral);
                 return AimInfo.Ready(point,default,paper ? "Коснитесь угла на столе." :
                     $"До поверхности {height*100:F0} см. Нажмите «Контур».");
             }

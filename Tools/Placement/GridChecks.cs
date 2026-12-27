@@ -11,6 +11,16 @@ static class GridChecks
 
     static void Main()
     {
+        var history = new SurfaceHistory();
+        for (int i=0; i<16; i++)
+            Check(!history.Observe(true,i*.1f,Vector3.up*i*.03f,.7f),"vertical motion alone");
+        Check(history.Observe(true,1.6f,Vector3.right*.14f,.701f),"lateral observation");
+        Check(!history.Observe(true,1.7f,Vector3.zero,.73f) && history.Samples==1,"height jump");
+        Check(!history.Observe(true,2.4f,Vector3.right,.73f) && history.Samples==1,"stale hit");
+        Check(!history.Observe(false,2.5f,Vector3.right,.73f) && history.Samples==1,"changed plane");
+        Check(SurfaceHistory.PoseJump(.531f,4.99f),"recorded tracking jump");
+        Check(!SurfaceHistory.PoseJump(.1f,.12f),"normal motion");
+        Console.WriteLine("PASS: plane history and pose discontinuity");
         Vector2[] corners = { new(0,0),new(.7f,0),new(.7f,.5f),new(0,.5f) };
         void Permute(int index)
         {
