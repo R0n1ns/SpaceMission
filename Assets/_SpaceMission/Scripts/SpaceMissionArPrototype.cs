@@ -62,7 +62,90 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         return plane;
     }
 
-    bool Tracking => ARSession.state == ARSessionState.SessionTracking &&
+    ARSession session;
+    ARCameraManager cameraFeed;
+    long frameStamp = -1;
+    float lastFrame = -1, lastPoseTime = -1, pollMemory, invalidSince = -1;
+    Vector3 previousEye;
+    int residentMb;
+    bool pausedAR, lowMemory;
+
+    void CameraFrame(ARCameraFrameEventArgs frame)
+    {
+        if (frame.timestampNs.HasValue)
+        {
+            long stamp = frame.timestampNs.Value;
+            if (stamp == frameStamp) return;
+            if (frameStamp >= 0 && (stamp < frameStamp || stamp-frameStamp > 500000000L))
+                trackingSince = -1;
+            frameStamp = stamp;
+        }
+        lastFrame = Time.realtimeSinceStartup;
+    }
+
+    void MemoryWarning() => lowMemory = true;
+
+    void GuardSession()
+    {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        if (!session || pausedAR || !view || !cameraFeed) return;
+        float now = Time.realtimeSinceStartup;
+        if (now >= pollMemory)
+        {
+            pollMemory = now + 1;
+            try
+            {
+                foreach (string line in System.IO.File.ReadLines("/proc/self/status"))
+                    if (line.StartsWith("VmRSS:"))
+                    {
+                        if (int.TryParse(line.Substring(6).Replace("kB","").Trim(),out int kb))
+                            residentMb = kb/1024;
+                        break;
+                    }
+            }
+            catch (System.IO.IOException) { }
+            catch (System.UnauthorizedAccessException) { }
+        }
+        bool running = ARSession.state == ARSessionState.SessionTracking;
+        bool stale = lastFrame < 0 || now-lastFrame > .45f;
+        bool jump = running && lastPoseTime >= 0 &&
+            Vector3.Distance(view.transform.position,previousEye) > .12f+3f*(now-lastPoseTime);
+        previousEye = view.transform.position;
+        lastPoseTime = running ? now : -1;
+        if (!running || stale)
+        {
+            if (invalidSince < 0) invalidSince = now;
+        }
+        else invalidSince = -1;
+        bool stalled = invalidSince >= 0 && now-invalidSince > 9 &&
+            (running || ARSession.state == ARSessionState.SessionInitializing);
+        if (!lowMemory && residentMb < 1800 && !jump && !stalled) return;
+
+        Debug.LogWarning($"[SpaceMission] pause rssMB={residentMb} low={lowMemory} jump={jump} stalled={stalled}");
+        pausedAR = true;
+        ClearScene();
+        RefreshPaperUI();
+        session.enabled = false;
+        cameraFeed.enabled = false;
+        placeText.text = "Повторить";
+        statusHoldUntil = 0;
+#endif
+    }
+
+    void ResumeScan()
+    {
+        lowMemory = pausedAR = false;
+        frameStamp = -1;
+        lastFrame = lastPoseTime = trackingSince = invalidSince = -1;
+        session.enabled = true;
+        cameraFeed.enabled = true;
+        session.Reset();
+        nextScan = 0;
+        RefreshPaperUI();
+    }
+
+    bool Tracking => !pausedAR && (!cameraFeed || (lastFrame >= 0 &&
+        Time.realtimeSinceStartup-lastFrame < .45f)) && ARSession.state == ARSessionState.SessionTracking &&
         (!board || (anchor && anchor.trackingState == TrackingState.Tracking));
 
     void UpdateTracking()
@@ -136,6 +219,8 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
     void OnDestroy()
     {
+        Application.lowMemory -= MemoryWarning;
+        if (cameraFeed) cameraFeed.frameReceived -= CameraFrame;
 
         if (previewObject) Destroy(previewObject);
         if (previewMaterialInstance) Destroy(previewMaterialInstance);
@@ -203,7 +288,10 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
     {
         raycasts = FindAnyObjectByType<ARRaycastManager>();
         planes = FindAnyObjectByType<ARPlaneManager>();
+        session = FindAnyObjectByType<ARSession>();
+        Application.lowMemory += MemoryWarning;
         view = Camera.main;
+        if (view && view.TryGetComponent(out cameraFeed)) cameraFeed.frameReceived += CameraFrame;
         if (view)
         {
             view.nearClipPlane = 0.02f;
@@ -316,6 +404,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
     {
         UpdateSafeArea();
         LogArState();
+        GuardSession();
         UpdateTracking();
         if (!board && !solving && (corners > 0 || draft) &&
             (!Ready || !surface || !Usable(surface) || Mathf.Abs(surface.center.y-markHeight) > .008f))
@@ -369,7 +458,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
             nextProbe = Time.unscaledTime + 1f;
             var cameraPose = view.transform;
             string field = anchor ? $"anchor={anchor.trackableId}/{anchor.trackingState} center={stationOrigin:F4} rot={stationRotation:F4} screen={view.WorldToScreenPoint(stationOrigin)} edge={view.WorldToScreenPoint(CellPosition(Vector2Int.right))} step={CellSize:F4}" : "scanning";
-            Debug.Log($"[SpaceMission] t={Time.unscaledTime:F3} plane={surface?.trackableId} camera={cameraPose.position:F4} rot={cameraPose.rotation:F4} samples={observations} travel={baseline:F3} planeY={surface?.center.y:F4} {field}");
+            Debug.Log($"[SpaceMission] t={Time.unscaledTime:F3} plane={surface?.trackableId} camera={cameraPose.position:F4} rot={cameraPose.rotation:F4} rssMB={residentMb} age={Time.realtimeSinceStartup-lastFrame:F3} samples={observations} travel={baseline:F3} planeY={surface?.center.y:F4} {field}");
         }
         var state = ARSession.state;
         int planeCount = planes != null ? planes.trackables.count : -1;
@@ -423,6 +512,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
     void Place(bool preview)
     {
+        if (pausedAR) { if (!dragging) ResumeScan(); return; }
         if (solving || (preview && (paper || board))) return;
         if (!preview && !board)
         {
@@ -525,6 +615,9 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         }
 
 
+        if (pausedAR) return AimInfo.Blocked(lowMemory || residentMb >= 1800 ?
+            "Мало памяти. Закройте лишние приложения." :
+            "Сбой слежения. Наведите на детали и повторите.", AimTone.Warning);
         if (ARSession.state != ARSessionState.SessionTracking)
             return AimInfo.Blocked(SessionHint(ARSession.state), AimTone.Neutral);
         if (board) return PaperAim();
@@ -657,6 +750,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
     void Restart()
     {
+        if (pausedAR) { ResumeScan(); return; }
         if (!previewStation)
         {
             if (PlayerPrefs.HasKey(SourceKey) && Time.unscaledTime > eraseUntil)

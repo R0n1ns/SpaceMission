@@ -117,7 +117,7 @@ public sealed partial class SpaceMissionArPrototype
 
     void TogglePaper()
     {
-        if (previewStation || solving) return;
+        if (previewStation || solving || pausedAR) return;
         if (!board) paper = !paper;
         ClearScene();
         RefreshPaperUI();
