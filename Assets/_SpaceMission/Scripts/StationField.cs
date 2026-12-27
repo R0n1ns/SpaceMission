@@ -31,6 +31,23 @@ internal sealed class StationField
             if (edge.sqrMagnitude > axis.sqrMagnitude) axis = edge;
         }
         axis.Normalize();
+        StationField best = null;
+        void TryAxis(Vector2 direction)
+        {
+            var f = FitAxis((Vector2[])points.Clone(),y,mean,direction,layout);
+            if (f == null) return;
+            if (best == null || f.Step > best.Step+.0001f ||
+                (Mathf.Abs(f.Step-best.Step)<.0001f && f.Cells.Count>best.Cells.Count)) best=f;
+        }
+        TryAxis(axis);
+        TryAxis(Vector2.right);
+        if (manual)
+            for (int i=0;i<4;i++) TryAxis((points[(i+1)%4]-points[i]).normalized);
+        return best;
+    }
+
+    static StationField FitAxis(Vector2[] points,float y,Vector2 mean,Vector2 axis,Vector2Int[] layout)
+    {
         var forward = new Vector2(-axis.y,axis.x);
         var min = Vector2.positiveInfinity;
         var max = Vector2.negativeInfinity;
@@ -47,13 +64,36 @@ internal sealed class StationField
         var field = new StationField { Center = new Vector3(origin.x,y,origin.y),
             Right = new Vector3(axis.x,0,axis.y), Outline = points };
         var span = max-min;
+        // Reject non-convex inputs rather than filling across a missing region.
+        int sign = 0;
+        for (int i=0; i<points.Length; i++)
+        {
+            var edge = points[(i+1)%points.Length]-points[i];
+            var next = points[(i+2)%points.Length]-points[(i+1)%points.Length];
+            float cross = edge.x*next.y-edge.y*next.x;
+            if (Mathf.Abs(cross)<1e-8f) continue;
+            if (sign*cross<0) return null;
+            sign = Math.Sign(cross);
+        }
+        if (sign == 0) return null;
         float width = Mathf.Min(span.x,span.y);
         for (int n=5; n<=65; n+=2)
         {
             field.Step = width/n;
             if (field.Step < .015f || span.x*span.y > 12000*field.Step*field.Step) break;
-            field.Fill(span);
-            if (field.FindStart(layout)) return field;
+            StationField best = null;
+            for (int shift=0;shift<4;shift++)
+            {
+                var move = new Vector2(shift%2,shift/2)*(.5f*field.Step);
+                var offset = axis*move.x+forward*move.y;
+                var variant = new StationField { Step=field.Step, Right=field.Right,
+                    Center=field.Center+new Vector3(offset.x,0,offset.y), Outline=new Vector2[points.Length] };
+                for (int i=0;i<points.Length;i++) variant.Outline[i]=points[i]-move;
+                variant.Fill(span);
+                if ((best==null || variant.Cells.Count>best.Cells.Count) && variant.FindStart(layout))
+                    best=variant;
+            }
+            if (best!=null) return best;
         }
         return null;
     }

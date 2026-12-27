@@ -29,11 +29,14 @@ static class GridChecks
             }
         }
         Permute(0);
-        Check(StationField.Fit(corners,0,true,new[]{ new Vector2Int(0,6) }).Step < .1f,"resize to restore");
+        Check(StationField.Fit(corners,0,true,new[]{ new Vector2Int(0,8) }).Step < .1f,"resize to restore");
         corners[2] = new Vector2(.1f,.1f);
         Check(StationField.Fit(corners,0,true)==null,"interior corner");
         corners[2] = corners[1];
         Check(StationField.Fit(corners,0,true)==null,"duplicate corner");
+        Check(StationField.Fit(new Vector2[]{new(0,0),new(.8f,0),new(.6f,.4f),new(.1f,.4f)},0,true)!=null,"trapezoid");
+        Check(StationField.Fit(new Vector2[]{new(0,0),new(.8f,0),new(.8f,.02f),new(0,.02f)},0,true)==null,"narrow field");
+        Check(StationField.Fit(new Vector2[]{new(0,0),new(1,0),new(.2f,.2f),new(0,1)},0,false)==null,"concave");
         Console.WriteLine("Field permutations, fitting and invalid corners passed");
         foreach (bool reverse in new[] { false, true })
         {
