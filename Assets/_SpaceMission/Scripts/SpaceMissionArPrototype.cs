@@ -150,6 +150,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
     void UpdateTracking()
     {
+        if (pausedAR) return;
         surface = ParentPlane(surface);
         if (!Tracking)
         {
@@ -208,7 +209,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
     void OnDisable()
     {
-        if (!bound) { generation++; solving = false; ClearFrame(); if (modeText) RefreshPaperUI(); }
+        if (!bound) { solving = false; ClearFrame(); if (modeText) RefreshPaperUI(); }
         ShowSurface(null);
         trackingSince = -1;
         candidate = null;
@@ -410,6 +411,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
             (!Ready || !surface || !Usable(surface) || Mathf.Abs(surface.center.y-markHeight) > .008f))
         {
             ClearFrame();
+            nextScan = 0;
             RefreshPaperUI();
             ShowStatus("Плоскость изменилась. Отметьте область заново.");
         }
@@ -533,8 +535,8 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
                 else if (!dragging && Ready && surface && Usable(surface))
                 {
                     var screen = view.WorldToScreenPoint(field.Center);
-                    if (screen.z <= 0 || !Screen.safeArea.Contains(screen))
-                        ShowStatus("Покажите центр стола. Проверяем высоту.");
+                    if (screen.z <= 0 || !Screen.safeArea.Contains(screen) || !CenterOnSurface(screen,field.Center))
+                        ShowStatus("Центр вне плоскости. Измените контур.");
                     else LockBoard(field.Center,field.Right);
                 }
                 return;
@@ -734,7 +736,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
     void ReleaseStation()
     {
-        generation++;
+        nextScan = 0;
         solving = false;
         ClearFrame();
         bound = false;

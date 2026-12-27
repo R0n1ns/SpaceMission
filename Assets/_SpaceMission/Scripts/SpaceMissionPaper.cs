@@ -60,7 +60,7 @@ public sealed partial class SpaceMissionArPrototype
 
     bool paper, solving;
     float eraseUntil = -1;
-    int corners, generation;
+    int corners;
 
     Text modeText, placeText;
     GameObject board;
@@ -154,6 +154,20 @@ public sealed partial class SpaceMissionArPrototype
     {
         if (!Ready || !view || !raycasts)
             return AimInfo.Blocked("Подождите, идёт поиск поверхности.", AimTone.Neutral);
+        // The first point selects a verified plane. Its estimated boundary can
+        // stop short of an actual table edge, especially on dark furniture.
+        if (paper && corners > 0 && surface && Usable(surface))
+        {
+            var ray = view.ScreenPointToRay(AimPixel);
+            var horizontal = new Plane(Vector3.up,-markHeight);
+            if (horizontal.Raycast(ray,out float distance) && distance < 1.8f)
+            {
+                var point = ray.GetPoint(distance);
+                if (NearBoundary(surface,point))
+                    return AimInfo.Ready(point,default,"Коснитесь следующего угла стола.");
+            }
+            return AimInfo.Blocked("Покажите угол ближе к найденной области.",AimTone.Warning);
+        }
         if (raycasts.Raycast(AimPixel,hits,TrackableType.PlaneWithinPolygon))
         {
             foreach (var hit in hits)
@@ -163,15 +177,44 @@ public sealed partial class SpaceMissionArPrototype
                     return AimInfo.Blocked("Выберите точку на том же столе.", AimTone.Warning);
                 var point = hit.pose.position;
                 float height = view.transform.position.y-point.y;
-                if (height < .15f || height > 2f)
-                    return AimInfo.Blocked("Держите телефон над поверхностью.", AimTone.Warning);
+                if (height < .18f || height > 1.1f)
+                    return AimInfo.Blocked("Высота 18–110 см. Проверьте, где стол.", AimTone.Warning);
                 if (!ConfirmSurface(plane,point))
                     return AimInfo.Blocked("Ведите телефон вбок, удерживая стол в кадре.", AimTone.Neutral);
                 return AimInfo.Ready(point,default,paper ? "Коснитесь угла на столе." :
                     $"До поверхности {height*100:F0} см. Нажмите «Контур».");
             }
         }
-        return AimInfo.Blocked("Покажите край стола и детали на нём.", AimTone.Neutral);
+        return AimInfo.Blocked("Покажите край стола и лист с текстом.", AimTone.Neutral);
+    }
+
+    static bool NearBoundary(ARPlane plane, Vector3 world)
+    {
+        var local = plane.transform.InverseTransformPoint(world);
+        var point = new Vector2(local.x,local.z);
+        var polygon = plane.boundary;
+        if (!polygon.IsCreated || polygon.Length < 3) return false;
+        int winding = 0;
+        bool inside = true;
+        for (int i=0;i<polygon.Length;i++)
+        {
+            var start = polygon[i];
+            var end = polygon[(i+1)%polygon.Length];
+            var edge = end-start;
+            float t = Mathf.Clamp01(Vector2.Dot(point-start,edge)/Mathf.Max(edge.sqrMagnitude,1e-8f));
+            if ((point-start-t*edge).sqrMagnitude <= .15f*.15f) return true;
+            inside &= SurfaceFootprint.InsideEdge(start,end,point,Vector2.zero,Vector2.zero,ref winding);
+        }
+        return inside && winding!=0;
+    }
+
+    bool CenterOnSurface(Vector2 pixel,Vector3 center)
+    {
+        if (!raycasts.Raycast(pixel,hits,TrackableType.PlaneWithinPolygon)) return false;
+        foreach (var hit in hits)
+            if (hit.trackable is ARPlane plane && Usable(plane))
+                return surface==plane && Vector3.Distance(hit.pose.position,center)<.015f;
+        return false;
     }
 
     void MarkCorner()
@@ -179,6 +222,7 @@ public sealed partial class SpaceMissionArPrototype
         var aim = Scan(true);
         if (!aim.Valid) { ShowStatus(aim.Hint); return; }
         if (corners == 0) markHeight = aim.Position.y;
+        Debug.Log($"[SpaceMission] mode={(paper ? "manual" : "auto")} point={corners+1} height={markHeight:F4}");
         Vector2[] polygon;
         if (paper)
         {
@@ -272,30 +316,24 @@ public sealed partial class SpaceMissionArPrototype
         if (previewObject) Destroy(previewObject);
     }
 
-    async void LockBoard(Vector3 center, Vector3 right)
+    void LockBoard(Vector3 center, Vector3 right)
     {
         if (!anchors || anchors.subsystem?.running != true || !Ready)
         {
             ShowStatus("Дождитесь отслеживания.");
             return;
         }
-        int request = generation;
+
         solving = true;
         try
         {
             var pose = new Pose(center, Quaternion.LookRotation(Vector3.Cross(right, Vector3.up), Vector3.up));
-            var result = await anchors.TryAddAnchorAsync(pose);
-            if (!this || request != generation || !Ready)
+            anchor = anchors.AttachAnchor(surface,pose);
+            if (!anchor)
             {
-                if (result.status.IsSuccess() && result.value) Destroy(result.value.gameObject);
+                ShowStatus("Привязка не удалась. Повторите.");
                 return;
             }
-            if (!result.status.IsSuccess() || !result.value)
-            {
-                ShowStatus("Не удалось создать якорь. Повторите разметку.");
-                return;
-            }
-            anchor = result.value;
             board = draft;
             draft = null;
             board.transform.SetParent(anchor.transform,false);
@@ -310,14 +348,14 @@ public sealed partial class SpaceMissionArPrototype
         catch (System.Exception ex)
         {
             Debug.LogException(ex);
-            if (this && request == generation)
+            if (this)
             {
                 ClearScene();
                 RefreshPaperUI();
                 ShowStatus("Ошибка привязки. Повторите разметку.");
             }
         }
-        finally { if (this && request == generation) solving = false; }
+        finally { if (this) solving = false; }
     }
 
     AimInfo PaperAim()
