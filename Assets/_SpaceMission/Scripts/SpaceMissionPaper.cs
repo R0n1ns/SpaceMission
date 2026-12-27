@@ -157,7 +157,7 @@ public sealed partial class SpaceMissionArPrototype
                 if (height < .15f || height > 2f)
                     return AimInfo.Blocked("Держите телефон над поверхностью.", AimTone.Warning);
                 if (!ConfirmSurface(plane,point))
-                    return AimInfo.Blocked(depthError > .035f ?
+                    return AimInfo.Blocked(depthError > .025f ?
                         "Глубина расходится. Покажите край стола." :
                         "Ведите телефон вбок, удерживая стол в кадре.", AimTone.Neutral);
                 return AimInfo.Ready(point,default,paper ? "Коснитесь угла на столе." :
@@ -210,6 +210,20 @@ public sealed partial class SpaceMissionArPrototype
             ShowStatus("Расширьте контур. Прогресс сохранён.");
             return;
         }
+        if (!paper && depthActive)
+        {
+            // Reject a boundary that includes a visible change of height.
+            for (int i=0;i<polygon.Length;i+=Mathf.Max(1,polygon.Length/8))
+            {
+                var sample = Vector3.Lerp(field.Center,new Vector3(polygon[i].x,markHeight,polygon[i].y),.75f);
+                var screen = view.WorldToScreenPoint(sample);
+                if (screen.z>0 && Screen.safeArea.Contains(screen) && !CheckDepth(screen,markHeight))
+                {
+                    ShowStatus("Проверьте края стола или выберите «4 точки».");
+                    return;
+                }
+            }
+        }
         BuildDraft();
         RefreshPaperUI();
     }
@@ -236,11 +250,28 @@ public sealed partial class SpaceMissionArPrototype
                 field.Starts.Contains(c) ? new Color(.2f,.8f,1,.14f) : new Color(1,.3f,.2f,.12f);
             for (int j=0;j<4;j++) colors.Add(color);
         }
+        for (int i=0; i<field.Outline.Length; i++)
+        {
+            var from = field.Outline[i];
+            var to = field.Outline[(i+1)%field.Outline.Length];
+            var edge = (to-from).normalized;
+            var side = new Vector2(-edge.y,edge.x)*.0015f;
+            int k = vertices.Count;
+            foreach (var v in new[]{from-side,from+side,to+side,to-side})
+            {
+                vertices.Add(new Vector3(v.x,.0005f,v.y));
+                colors.Add(new Color(1,.85f,.2f,.95f));
+            }
+            indices.AddRange(new[]{k,k+1,k+2,k,k+2,k+3});
+        }
         boardMesh = new Mesh();
+        if (vertices.Count>65535) boardMesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
         boardMesh.SetVertices(vertices);
         boardMesh.SetTriangles(indices,0);
         boardMesh.SetColors(colors);
-        boardMesh.RecalculateNormals();
+        var normals = new Vector3[vertices.Count];
+        System.Array.Fill(normals,Vector3.up);
+        boardMesh.normals = normals;
         draft.GetComponent<MeshFilter>().sharedMesh = boardMesh;
         boardMaterial = new Material(planes.planePrefab.GetComponent<MeshRenderer>().sharedMaterial);
         boardMaterial.SetFloat("_GridSize",CellSize);
