@@ -656,13 +656,13 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
     {
         if (!previewStation)
         {
-            if (PlayerPrefs.HasKey(SaveKey) && Time.unscaledTime > eraseUntil)
+            if (PlayerPrefs.HasKey(SourceKey) && Time.unscaledTime > eraseUntil)
             {
                 eraseUntil = Time.unscaledTime + 3;
                 ShowStatus("Нажмите «Заново» ещё раз, чтобы стереть раскладку.", 3f);
                 return;
             }
-            PlayerPrefs.DeleteKey(SaveKey);
+            PlayerPrefs.SetString(SaveKey, "{\"version\":2,\"modules\":[]}");
             PlayerPrefs.Save();
         }
         ClearScene();

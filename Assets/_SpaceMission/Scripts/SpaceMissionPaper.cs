@@ -70,7 +70,49 @@ public sealed partial class SpaceMissionArPrototype
     [System.Serializable]
     class Layout
     {
-        public int[] modules, turns, x, z;
+        public int version, progress;
+        public int[] modules, turns, x, z, parent;
+    }
+
+    Layout pending;
+    const string OldTable = "SpaceMission.Table.v1", OldPaper = "SpaceMission.Paper.v1";
+    string SourceKey => PlayerPrefs.HasKey(SaveKey) ? SaveKey :
+        PlayerPrefs.HasKey(OldTable) ? OldTable : OldPaper;
+
+    Vector2Int[] ReadLayout()
+    {
+        pending = null;
+        if (!PlayerPrefs.HasKey(SourceKey)) return null;
+        var data = JsonUtility.FromJson<Layout>(PlayerPrefs.GetString(SourceKey));
+        int n = data.modules.Length;
+        if (n == 0) return null;
+        if ((data.version != 2 && data.version != 0) || n > 12000 || data.modules[0] != 0 ||
+            data.x.Length != n || data.z.Length != n || data.turns.Length != n)
+            throw new System.FormatException();
+        var offsets = new Vector2Int[n];
+        var seen = new System.Collections.Generic.HashSet<Vector2Int>();
+        int progress = 0;
+        for (int i=0; i<n; i++)
+        {
+            int id = data.modules[i];
+            if (id < 0 || id >= modules.Length || !modules[id] || data.turns[i] < 0 || data.turns[i] > 3)
+                throw new System.FormatException();
+            progress |= 1 << id;
+            var cell = new Vector2Int(checked(data.x[i]-data.x[0]), checked(data.z[i]-data.z[0]));
+            bool connected = i == 0;
+            foreach (var direction in Neighbors) connected |= seen.Contains(cell+direction);
+            if (!connected || !seen.Add(cell)) throw new System.FormatException();
+            offsets[i] = cell;
+            if (data.version == 2 && i > 0)
+            {
+                int parent = data.parent[i];
+                if (parent < 0 || parent >= i || (cell-offsets[parent]).sqrMagnitude != 1)
+                    throw new System.FormatException();
+            }
+        }
+        if (data.version == 2 && data.progress != progress) throw new System.FormatException();
+        pending = data;
+        return offsets;
     }
 
     void TogglePaper()
@@ -152,12 +194,20 @@ public sealed partial class SpaceMissionArPrototype
                 polygon[i] = new Vector2(world.x,world.z);
             }
         }
-        field = StationField.Fit(polygon,markHeight,paper);
+        try { field = StationField.Fit(polygon,markHeight,paper,ReadLayout()); }
+        catch (System.Exception ex)
+        {
+            Debug.LogWarning($"[SpaceMission] invalid layout: {ex.Message}");
+            ClearFrame();
+            RefreshPaperUI();
+            ShowStatus("Ошибка сохранения. «Заново» для сброса.");
+            return;
+        }
         if (field == null)
         {
             if (paper) corners--;
             RefreshPaperUI();
-            ShowStatus("Нужна более широкая выпуклая область.");
+            ShowStatus("Расширьте контур. Прогресс сохранён.");
             return;
         }
         BuildDraft();
@@ -274,14 +324,19 @@ public sealed partial class SpaceMissionArPrototype
     {
         if (!board) return;
         int n = placed.Count;
-        var data = new Layout { modules = new int[n], turns = new int[n], x = new int[n], z = new int[n] };
+        var data = new Layout { version = 2, parent = new int[n], modules = new int[n], turns = new int[n], x = new int[n], z = new int[n] };
         for (int i = 0; i < n; i++)
         {
             var entry = placed[i];
             data.modules[i] = entry.Module;
             data.turns[i] = Mathf.RoundToInt(entry.Object.transform.localEulerAngles.y / 90f) % 4;
-            data.x[i] = entry.Cell.x;
-            data.z[i] = entry.Cell.y;
+            data.progress |= 1 << entry.Module;
+            var offset = entry.Cell - placed[0].Cell;
+            data.x[i] = offset.x;
+            data.z[i] = offset.y;
+            data.parent[i] = -1;
+            for (int j=0; j<i; j++)
+                if ((entry.Cell-placed[j].Cell).sqrMagnitude == 1) { data.parent[i] = j; break; }
         }
         PlayerPrefs.SetString(SaveKey, JsonUtility.ToJson(data));
         PlayerPrefs.Save();
@@ -289,22 +344,25 @@ public sealed partial class SpaceMissionArPrototype
 
     void RestorePaper()
     {
-        if (!PlayerPrefs.HasKey(SaveKey)) return;
-        var data = JsonUtility.FromJson<Layout>(PlayerPrefs.GetString(SaveKey));
-        for (int i = 0; i < data.modules.Length && i < 9; i++)
+        var data = pending;
+        if (data == null) return;
+        for (int i=0; i<data.modules.Length; i++)
         {
-            var cell = new Vector2Int(data.x[i], data.z[i]);
+            var cell = field.Preferred + new Vector2Int(data.x[i]-data.x[0],data.z[i]-data.z[0]);
             selected = data.modules[i];
-            rotation = data.turns[i] * 90;
-            if (!TryCreateModule(CellPosition(cell), cell, out var root)) break;
-            root.transform.SetParent(anchor.transform, true);
-            root.transform.localRotation = Quaternion.Euler(0, rotation, 0);
-            occupied.AddObjectAt(cell, selected, placed.Count);
-            placed.Add((root, cell, selected));
+            rotation = data.turns[i]*90;
+            if (!field.Cells.Contains(cell) || !TryCreateModule(CellPosition(cell),cell,out var root))
+                throw new System.InvalidOperationException("Layout restore failed");
+            root.SetActive(false);
+            root.transform.SetParent(anchor.transform,true);
+            root.transform.localRotation = Quaternion.Euler(0,rotation,0);
+            occupied.AddObjectAt(cell,selected,placed.Count);
+            placed.Add((root,cell,selected));
         }
         Debug.Log($"[SpaceMission] restored={placed.Count}");
         rotation = 0;
         Select(0);
         UpdateMission();
+        SavePaper();
     }
 }
