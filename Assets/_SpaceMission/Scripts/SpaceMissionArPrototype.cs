@@ -87,73 +87,31 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
                 mesh.forceRenderingOff = plane != visible || !Usable(plane);
     }
 
-    AROcclusionManager depth;
-    readonly List<ARRaycastHit> depths = new();
     Vector3 firstEye;
-    float lastSample, baseline, depthError;
-    bool depthActive;
-
-    float depthTime = -1;
-    long depthStamp = -1;
-    readonly float[] residuals = new float[5];
-
-    void DepthFrame(AROcclusionFrameEventArgs frame)
-    {
-        if (frame.TryGetTimestamp(out long stamp))
-        {
-            if (stamp == depthStamp) return;
-            depthStamp = stamp;
-        }
-        depthTime = Time.unscaledTime;
-    }
-
-    bool CheckDepth(Vector2 pixel, float height)
-    {
-        if (!depthActive) return true;
-        if (Time.unscaledTime-depthTime > .25f) return false;
-        int n = 0;
-        for (int i=0; i<5; i++)
-        {
-            var sample = i==0 ? pixel : pixel+(Vector2)Neighbors[i-1]*(Screen.width*.006f);
-            if (raycasts.Raycast(sample,depths,TrackableType.Depth))
-                residuals[n++] = Mathf.Abs(depths[0].pose.position.y-height);
-        }
-        if (n<3) return false;
-        System.Array.Sort(residuals,0,n);
-        depthError = residuals[n/2];
-        return depthError <= .025f;
-    }
+    float lastSample, baseline;
+    int observations;
 
     bool ConfirmSurface(ARPlane hit, Vector3 point)
     {
         float now = Time.unscaledTime;
         var eye = view.transform.position;
-        bool useDepth = depth && depth.currentEnvironmentDepthMode != EnvironmentDepthMode.Disabled;
-        depthError = -1;
-        bool changed = depthActive != useDepth;
-        depthActive = useDepth;
-        if (!CheckDepth(AimPixel,point.y))
-        {
-            candidate = null;
-            return false;
-        }
-        if (candidate != hit || changed || now - lastSample > 0.25f ||
-            Mathf.Abs(candidateHeight - point.y) > 0.008f)
+        if (candidate != hit || now-lastSample > .45f || Mathf.Abs(candidateHeight-point.y) > .008f)
         {
             candidate = hit;
             candidateSince = now;
             candidateHeight = point.y;
-            depthActive = useDepth;
-            baseline = 0;
             firstEye = eye;
+            baseline = 0;
+            observations = 0;
         }
+        if (now > lastSample) observations++;
         lastSample = now;
-        baseline = Mathf.Max(baseline, Vector3.ProjectOnPlane(eye-firstEye, Vector3.up).magnitude);
-        if (now - candidateSince < (useDepth ? 0.8f : 1.5f) || baseline < (useDepth ? 0.06f : 0.14f))
-            return false;
+        baseline = Mathf.Max(baseline,Vector3.ProjectOnPlane(eye-firstEye,Vector3.up).magnitude);
+        if (observations < 8 || now-candidateSince < 1.2f || baseline < .12f) return false;
         surface = hit;
         return true;
     }
+
     Camera view;
     Vector3 stationOrigin => anchor ? anchor.transform.position : previewOrigin;
     Quaternion stationRotation => anchor ? anchor.transform.rotation : Quaternion.identity;
@@ -178,7 +136,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
     void OnDestroy()
     {
-        if (depth) depth.frameReceived -= DepthFrame;
+
         if (previewObject) Destroy(previewObject);
         if (previewMaterialInstance) Destroy(previewMaterialInstance);
         ReleaseStation();
@@ -249,10 +207,6 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         if (view)
         {
             view.nearClipPlane = 0.02f;
-            depth = view.GetComponent<AROcclusionManager>();
-            if (!depth) depth = view.gameObject.AddComponent<AROcclusionManager>();
-            depth.frameReceived += DepthFrame;
-            depth.requestedEnvironmentDepthMode = EnvironmentDepthMode.Fastest;
         }
         if (planes)
         {
@@ -412,10 +366,10 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
     {
         if (view && Time.unscaledTime >= nextProbe)
         {
-            nextProbe = Time.unscaledTime + 0.5f;
+            nextProbe = Time.unscaledTime + 1f;
             var cameraPose = view.transform;
             string field = anchor ? $"anchor={anchor.trackableId}/{anchor.trackingState} center={stationOrigin:F4} rot={stationRotation:F4} screen={view.WorldToScreenPoint(stationOrigin)} edge={view.WorldToScreenPoint(CellPosition(Vector2Int.right))} step={CellSize:F4}" : "scanning";
-            Debug.Log($"[SpaceMission] t={Time.unscaledTime:F3} plane={surface?.trackableId} camera={cameraPose.position:F4} rot={cameraPose.rotation:F4} depth={depth?.currentEnvironmentDepthMode} error={depthError:F3} travel={baseline:F3} planeY={surface?.center.y:F4} {field}");
+            Debug.Log($"[SpaceMission] t={Time.unscaledTime:F3} plane={surface?.trackableId} camera={cameraPose.position:F4} rot={cameraPose.rotation:F4} samples={observations} travel={baseline:F3} planeY={surface?.center.y:F4} {field}");
         }
         var state = ARSession.state;
         int planeCount = planes != null ? planes.trackables.count : -1;
@@ -489,7 +443,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
                 else if (!dragging && Ready && surface && Usable(surface))
                 {
                     var screen = view.WorldToScreenPoint(field.Center);
-                    if (screen.z <= 0 || !Screen.safeArea.Contains(screen) || !CheckDepth(screen,markHeight))
+                    if (screen.z <= 0 || !Screen.safeArea.Contains(screen))
                         ShowStatus("Покажите центр стола. Проверяем высоту.");
                     else LockBoard(field.Center,field.Right);
                 }

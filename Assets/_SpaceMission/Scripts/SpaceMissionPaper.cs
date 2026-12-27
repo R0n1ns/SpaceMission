@@ -141,7 +141,16 @@ public sealed partial class SpaceMissionArPrototype
         statusHoldUntil = 0;
     }
 
-    AimInfo Scan()
+    float nextScan;
+    AimInfo cachedScan;
+    AimInfo Scan(bool force=false)
+    {
+        if (!force && Time.unscaledTime < nextScan) return cachedScan;
+        nextScan = Time.unscaledTime + .10f;
+        return cachedScan = ScanNow();
+    }
+
+    AimInfo ScanNow()
     {
         if (!Ready || !view || !raycasts)
             return AimInfo.Blocked("Подождите, идёт поиск поверхности.", AimTone.Neutral);
@@ -157,9 +166,7 @@ public sealed partial class SpaceMissionArPrototype
                 if (height < .15f || height > 2f)
                     return AimInfo.Blocked("Держите телефон над поверхностью.", AimTone.Warning);
                 if (!ConfirmSurface(plane,point))
-                    return AimInfo.Blocked(depthError > .025f ?
-                        "Глубина расходится. Покажите край стола." :
-                        "Ведите телефон вбок, удерживая стол в кадре.", AimTone.Neutral);
+                    return AimInfo.Blocked("Ведите телефон вбок, удерживая стол в кадре.", AimTone.Neutral);
                 return AimInfo.Ready(point,default,paper ? "Коснитесь угла на столе." :
                     $"До поверхности {height*100:F0} см. Нажмите «Контур».");
             }
@@ -169,7 +176,7 @@ public sealed partial class SpaceMissionArPrototype
 
     void MarkCorner()
     {
-        var aim = Scan();
+        var aim = Scan(true);
         if (!aim.Valid) { ShowStatus(aim.Hint); return; }
         if (corners == 0) markHeight = aim.Position.y;
         Vector2[] polygon;
@@ -209,20 +216,6 @@ public sealed partial class SpaceMissionArPrototype
             RefreshPaperUI();
             ShowStatus("Расширьте контур. Прогресс сохранён.");
             return;
-        }
-        if (!paper && depthActive)
-        {
-            // Reject a boundary that includes a visible change of height.
-            for (int i=0;i<polygon.Length;i+=Mathf.Max(1,polygon.Length/8))
-            {
-                var sample = Vector3.Lerp(field.Center,new Vector3(polygon[i].x,markHeight,polygon[i].y),.75f);
-                var screen = view.WorldToScreenPoint(sample);
-                if (screen.z>0 && Screen.safeArea.Contains(screen) && !CheckDepth(screen,markHeight))
-                {
-                    ShowStatus("Проверьте края стола или выберите «4 точки».");
-                    return;
-                }
-            }
         }
         BuildDraft();
         RefreshPaperUI();
