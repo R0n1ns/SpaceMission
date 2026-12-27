@@ -5,75 +5,34 @@ using UnityEngine.XR.ARSubsystems;
 
 public sealed partial class SpaceMissionArPrototype
 {
-    string SaveKey => table ? "SpaceMission.Table.v1" : "SpaceMission.Paper.v1";
-    bool table = true;
-    int widthCm;
-    float tableCell;
-    RectTransform settings;
-    Text widthText, preset;
-    readonly RectTransform[] dots = new RectTransform[2];
+    const string SaveKey = "SpaceMission.Field.v2";
+    readonly RectTransform[] dots = new RectTransform[4];
+    readonly Vector2[] marks = new Vector2[4];
+    StationField field;
+    GameObject draft;
+    Mesh boardMesh;
+    float markHeight, lostSince = -1;
+    bool bound;
 
-    RawImage still;
-    Vector3 eye, bottomLeft, horizontal, vertical;
-    Vector2Int frameSize;
-    bool capturing;
-
-    System.Collections.IEnumerator FreezeTable(Vector2 pixel)
+    void DiscardDraft()
     {
-        capturing = true;
-        int token = generation;
-        yield return new WaitForEndOfFrame();
-        capturing = false;
-        if (token != generation || !paper || !Ready || corners != 0) yield break;
-        // Keep only the rendered camera area between the HUD panels, in memory.
-        var lower = controls.TransformPoint(new Vector3(0, controls.rect.yMax, 0));
-        var upper = header.TransformPoint(new Vector3(0, header.rect.yMin, 0));
-        int bottom = Mathf.Clamp(Mathf.CeilToInt(lower.y), 0, Screen.height);
-        int height = Mathf.Min(Screen.height, Mathf.FloorToInt(upper.y)) - bottom;
-        if (height <= 0) yield break;
-        frameSize = new Vector2Int(Screen.width, Screen.height);
-        eye = view.transform.position;
-        bottomLeft = view.ScreenToWorldPoint(new Vector3(0,0,1));
-        horizontal = (view.ScreenToWorldPoint(new Vector3(Screen.width,0,1))-bottomLeft)/Screen.width;
-        vertical = (view.ScreenToWorldPoint(new Vector3(0,Screen.height,1))-bottomLeft)/Screen.height;
-        var image = new Texture2D(Screen.width, height, TextureFormat.RGB24, false);
-        image.ReadPixels(new Rect(0,bottom,Screen.width,height), 0, 0, false);
-        image.Apply(false,true);
-        still.texture = image;
-        Fit(still.rectTransform,0,1,(float)bottom/Screen.height,(float)(bottom+height)/Screen.height,0);
-        still.gameObject.SetActive(true);
-        RecordPoint(pixel);
+        if (!draft) return;
+        draft.SetActive(false);
+        Destroy(draft);
+        draft = null;
+        Destroy(boardMesh);
+        Destroy(boardMaterial);
+        field = null;
     }
 
     void ClearFrame()
     {
-        if (still && still.texture)
-        {
-            Destroy(still.texture);
-            still.texture = null;
-            still.gameObject.SetActive(false);
-        }
+        DiscardDraft();
         corners = 0;
     }
 
     void SetupTableUI()
     {
-        still = Element("Table still",safe.parent).gameObject.AddComponent<RawImage>();
-        still.raycastTarget = false;
-        still.gameObject.SetActive(false);
-        widthCm = Mathf.Clamp(PlayerPrefs.GetInt("TableWidth", 60), 15, 200);
-        settings = Element("Table measurements", controls);
-        Fit(settings, 0, 0.73f, 0.5f, 1, 0);
-        AddButton(settings, "−", 0, 0.19f, 0, 1, () => ChangeWidth(-5));
-        widthText = Label(settings, "", 14, TextAnchor.MiddleCenter, 0.19f, 0, 0.57f, 1);
-        AddButton(settings, "+", 0.57f, 0.76f, 0, 1, () => ChangeWidth(5));
-        preset = AddButton(settings, "A4", 0.76f, 1, 0, 1, () =>
-        {
-            if (solving) return;
-            ClearFrame();
-            table = !table;
-            RefreshPaperUI();
-        }).GetComponentInChildren<Text>();
         for (int i = 0; i < dots.Length; i++)
         {
             var dot = Element("Point " + (i+1), safe.parent);
@@ -82,30 +41,27 @@ public sealed partial class SpaceMissionArPrototype
             image.color = Accent;
             image.raycastTarget = false;
             var text = Label(dot, (i+1).ToString(), 16, TextAnchor.MiddleCenter,0,0,1,1);
-            Fit(text.rectTransform,0,1,0,1,0);
+            Fit(text.rectTransform,0,0,1,1,0);
             dots[i] = dot;
             dot.gameObject.SetActive(false);
         }
         RefreshPaperUI();
     }
 
-    void ChangeWidth(int amount)
-    {
-        if (solving) return;
-        table = true;
-        widthCm = Mathf.Clamp(widthCm + amount, 15, 200);
-        RefreshPaperUI();
-    }
-
     void UpdateDots()
     {
-        for (int i = 0; i < dots.Length; i++)
-            dots[i].gameObject.SetActive(paper && !board && i < corners);
+        for (int i=0; i<dots.Length; i++)
+        {
+            var point = view.WorldToScreenPoint(new Vector3(marks[i].x,markHeight,marks[i].y));
+            dots[i].gameObject.SetActive(!board && i<corners && point.z>0);
+            dots[i].position = point;
+        }
     }
+
     bool paper, solving;
     float eraseUntil = -1;
     int corners, generation;
-    readonly Ray[] samples = new Ray[3];
+
     Text modeText, placeText;
     GameObject board;
     Material boardMaterial;
@@ -119,89 +75,127 @@ public sealed partial class SpaceMissionArPrototype
 
     void TogglePaper()
     {
-        if (previewStation || (!paper && placed.Count > 0))
-        {
-            ShowStatus("Для смены режима нажмите «Заново».");
-            return;
-        }
-        bool enter = !paper || board || solving;
+        if (previewStation || solving) return;
+        if (!board) paper = !paper;
         ClearScene();
-        paper = enter;
         RefreshPaperUI();
     }
 
     void RefreshPaperUI()
     {
         eraseUntil = -1;
-        bool marking = paper && !board;
-        settings.gameObject.SetActive(marking);
+        bool marking = !board && !previewStation;
         foreach (var button in selectors) button.gameObject.SetActive(!marking);
-        widthText.text = table ? $"{widthCm} см" : "29,7 см";
-        preset.text = table ? "A4" : "Стол";
-        modeText.text = !paper ? "Стол" : board || solving ? "Привязать" : "Авто";
-        placeText.text = marking ? "Отметить" : board || previewStation ? "Разместить" : "Закрепить";
+        controls.Find("Повернуть").gameObject.SetActive(!marking);
+        modeText.text = board ? "Привязать" : paper ? "Авто" : "4 точки";
+        placeText.text = !marking ? "Разместить" : draft ? "Закрепить" : paper ? "Отметить" : "Контур";
         UpdateMission();
-        if (!paper && !board && !previewStation) objective.text = "Наведите на центр поля 30 × 30 см";
-        if (marking) objective.text = table ? "Задайте длину 1–2 кнопками − и +" : "Лист A4 горизонтально";
+        if (marking)
+        {
+            objective.text = draft ? $"Целых клеток: {field.Cells.Count}. Убрать — изменить" :
+                paper ? $"Углы стола в любом порядке · {corners}/4" : "Авто · наведите на поверхность";
+            count.text = "";
+        }
         statusHoldUntil = 0;
     }
 
-    string PaperHint()
+    AimInfo Scan()
     {
-        if (solving) return "Закрепляем поле…";
-        if (table)
+        if (!Ready || !view || !raycasts)
+            return AimInfo.Blocked("Подождите, идёт поиск поверхности.", AimTone.Neutral);
+        if (raycasts.Raycast(AimPixel,hits,TrackableType.PlaneWithinPolygon))
         {
-            if (corners == 0) return "1/3 · Коснитесь стола слева у ближнего края.";
-            if (corners == 1) return $"Стоп-кадр · 2/3 · Справа через {widthCm} см.";
-            return "3/3 · Отметьте дальнюю точку напротив первой.";
+            foreach (var hit in hits)
+            {
+                if (hit.trackable is not ARPlane plane || !Usable(plane)) continue;
+                if (corners > 0 && plane != surface)
+                    return AimInfo.Blocked("Выберите точку на том же столе.", AimTone.Warning);
+                var point = hit.pose.position;
+                float height = view.transform.position.y-point.y;
+                if (height < .15f || height > 2f)
+                    return AimInfo.Blocked("Держите телефон над поверхностью.", AimTone.Warning);
+                if (!ConfirmSurface(plane,point))
+                    return AimInfo.Blocked(depthError > .035f ?
+                        "Глубина расходится. Покажите край стола." :
+                        "Ведите телефон вбок, удерживая стол в кадре.", AimTone.Neutral);
+                return AimInfo.Ready(point,default,paper ? "Коснитесь угла на столе." :
+                    $"До поверхности {height*100:F0} см. Нажмите «Контур».");
+            }
         }
-        if (corners == 0) return "A4 горизонтально. Коснитесь нижнего левого угла листа.";
-        if (corners == 1) return "Стоп-кадр · 2/3 · Нижний правый угол.";
-        return "3/3 · Коснитесь верхнего левого угла листа.";
+        return AimInfo.Blocked("Покажите край стола и детали на нём.", AimTone.Neutral);
     }
 
     void MarkCorner()
     {
-        if (solving || !view || !Ready || !anchors || anchors.subsystem?.running != true)
+        var aim = Scan();
+        if (!aim.Valid) { ShowStatus(aim.Hint); return; }
+        if (corners == 0) markHeight = aim.Position.y;
+        Vector2[] polygon;
+        if (paper)
         {
-            ShowStatus("Дождитесь отслеживания. Снимайте стол сверху.");
+            var point = new Vector2(aim.Position.x,aim.Position.z);
+            for (int i=0; i<corners; i++)
+                if (Vector2.Distance(point,marks[i]) < .025f)
+                { ShowStatus("Точки слишком близко."); return; }
+            marks[corners++] = point;
+            RefreshPaperUI();
+            if (corners < 4) return;
+            polygon = marks;
+        }
+        else
+        {
+            var boundary = surface.boundary;
+            polygon = new Vector2[boundary.Length];
+            for (int i=0; i<polygon.Length; i++)
+            {
+                var world = surface.transform.TransformPoint(new Vector3(boundary[i].x,0,boundary[i].y));
+                polygon[i] = new Vector2(world.x,world.z);
+            }
+        }
+        field = StationField.Fit(polygon,markHeight,paper);
+        if (field == null)
+        {
+            if (paper) corners--;
+            RefreshPaperUI();
+            ShowStatus("Нужна более широкая выпуклая область.");
             return;
         }
-        if (capturing) return;
-        if (corners == 0) StartCoroutine(FreezeTable(AimPixel));
-        else RecordPoint(AimPixel);
+        BuildDraft();
+        RefreshPaperUI();
     }
 
-    void RecordPoint(Vector2 pixel)
+    void BuildDraft()
     {
-        if (corners < 2)
+        draft = new GameObject("Station grid",typeof(MeshFilter),typeof(MeshRenderer));
+        draft.transform.SetPositionAndRotation(field.Center,
+            Quaternion.LookRotation(Vector3.Cross(field.Right,Vector3.up),Vector3.up));
+        var vertices = new System.Collections.Generic.List<Vector3>();
+        var indices = new System.Collections.Generic.List<int>();
+        var colors = new System.Collections.Generic.List<Color>();
+        foreach (var c in field.Cells)
         {
-            var dot = dots[corners];
-            dot.anchorMin = dot.anchorMax = new Vector2(pixel.x/Screen.width, pixel.y/Screen.height);
-            dot.anchoredPosition = Vector2.zero;
+            int k = vertices.Count;
+            var center = new Vector3(c.x,0,c.y)*CellSize;
+            float h = CellSize*.5f;
+            vertices.Add(center+new Vector3(-h,0,-h));
+            vertices.Add(center+new Vector3(-h,0,h));
+            vertices.Add(center+new Vector3(h,0,h));
+            vertices.Add(center+new Vector3(h,0,-h));
+            indices.AddRange(new[]{k,k+1,k+2,k,k+2,k+3});
+            var color = c == field.Preferred ? new Color(.2f,1,.6f,.44f) :
+                field.Starts.Contains(c) ? new Color(.2f,.8f,1,.14f) : new Color(1,.3f,.2f,.12f);
+            for (int j=0;j<4;j++) colors.Add(color);
         }
-        Debug.Log($"[SpaceMission] table={table} corner={corners+1} pixel={pixel}");
-        samples[corners++] = new Ray(eye,bottomLeft + horizontal * pixel.x + vertical * pixel.y - eye);
-        statusHoldUntil = 0;
-        if (corners < 3) return;
-        ClearFrame();
-        Vector3 center, right;
-        float depth = 0;
-        bool valid = table
-            ? PaperCalibration.Table(samples[0], samples[1], samples[2], widthCm / 100f, out center, out right, out depth)
-            : PaperCalibration.Solve(samples[0], samples[1], samples[2], out center, out right);
-        if (!valid)
-        {
-            ShowStatus("Проверьте точки. Снимайте стол сверху и повторите.");
-            return;
-        }
-        if (table)
-        {
-            tableCell = Mathf.Min(widthCm / 100f, depth) * 0.30f;
-            PlayerPrefs.SetInt("TableWidth", widthCm);
-            PlayerPrefs.Save();
-        }
-        LockBoard(center, right);
+        boardMesh = new Mesh();
+        boardMesh.SetVertices(vertices);
+        boardMesh.SetTriangles(indices,0);
+        boardMesh.SetColors(colors);
+        boardMesh.RecalculateNormals();
+        draft.GetComponent<MeshFilter>().sharedMesh = boardMesh;
+        boardMaterial = new Material(planes.planePrefab.GetComponent<MeshRenderer>().sharedMaterial);
+        boardMaterial.SetFloat("_GridSize",CellSize);
+        draft.GetComponent<MeshRenderer>().sharedMaterial = boardMaterial;
+        if (previewObject) Destroy(previewObject);
     }
 
     async void LockBoard(Vector3 center, Vector3 right)
@@ -228,16 +222,15 @@ public sealed partial class SpaceMissionArPrototype
                 return;
             }
             anchor = result.value;
-            board = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            board.name = "Station grid";
-            Destroy(board.GetComponent<Collider>());
-            board.transform.SetParent(anchor.transform, false);
-            board.transform.localScale = Vector3.one * (CellSize * 3 / 10f);
-            boardMaterial = new Material(planes.planePrefab.GetComponent<MeshRenderer>().sharedMaterial);
-            boardMaterial.SetFloat("_GridSize", CellSize);
-            board.GetComponent<MeshRenderer>().sharedMaterial = boardMaterial;
+            board = draft;
+            draft = null;
+            board.transform.SetParent(anchor.transform,false);
+            board.transform.SetLocalPositionAndRotation(Vector3.zero,Quaternion.identity);
+            corners = 0;
+            bound = true;
+            board.SetActive(false);
             Debug.Log($"[SpaceMission] anchor cell={CellSize:F3} height={view.transform.position.y-center.y:F3}m");
-            if (paper) RestorePaper();
+            RestorePaper();
             RefreshPaperUI();
         }
         catch (System.Exception ex)
@@ -256,7 +249,7 @@ public sealed partial class SpaceMissionArPrototype
     AimInfo PaperAim()
     {
         if (!board || !anchor)
-            return AimInfo.Blocked(PaperHint(), AimTone.Neutral);
+            return AimInfo.Blocked("Дождитесь якоря.", AimTone.Neutral);
         if (!Ready || anchor.trackingState != TrackingState.Tracking)
             return AimInfo.Blocked("Верните поле в кадр и удерживайте телефон ровно.", AimTone.Warning);
         if (finished) return AimInfo.Blocked("Станция готова.", AimTone.Good);
@@ -266,20 +259,20 @@ public sealed partial class SpaceMissionArPrototype
             return AimInfo.Blocked("Наведите на поле.", AimTone.Neutral);
         var local = anchor.transform.InverseTransformPoint(ray.GetPoint(distance));
         var cell = new Vector2Int(Mathf.RoundToInt(local.x / CellSize), Mathf.RoundToInt(local.z / CellSize));
-        if (Mathf.Abs(cell.x) > 1 || Mathf.Abs(cell.y) > 1)
+        if (!field.Cells.Contains(cell))
             return AimInfo.Blocked("Коснитесь клетки внутри сетки.", AimTone.Neutral);
         paperHit = true;
         surfacePoint = CellPosition(cell);
-        if (placed.Count == 0 && (cell != Vector2Int.zero || selected != 0))
-            return AimInfo.Blocked("Платформа ставится в центр сетки.", AimTone.Warning);
+        if (placed.Count == 0 && (!field.Starts.Contains(cell) || selected != 0))
+            return AimInfo.Blocked("Выберите платформу и голубую или зелёную клетку.", AimTone.Warning);
         if (occupied.Contains(cell) || (placed.Count > 0 && !HasNeighbor(cell)))
             return AimInfo.Blocked("Нужна свободная соседняя клетка.", AimTone.Warning);
-        return AimInfo.Ready(surfacePoint, cell, $"3 × 3 · Клетка {CellSize*100:F1} см. Коснитесь для установки.");
+        return AimInfo.Ready(surfacePoint, cell, $"Клетка {CellSize*100:F1} см. Коснитесь для установки.");
     }
 
     void SavePaper()
     {
-        if (!paper || !board) return;
+        if (!board) return;
         int n = placed.Count;
         var data = new Layout { modules = new int[n], turns = new int[n], x = new int[n], z = new int[n] };
         for (int i = 0; i < n; i++)

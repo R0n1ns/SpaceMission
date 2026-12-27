@@ -31,6 +31,7 @@ Shader "SpaceMission/PlaneGrid"
             {
                 float4 vertex : POSITION;
                 float3 normal : NORMAL;
+                fixed4 tint : COLOR;
             };
 
             struct v2f
@@ -38,6 +39,8 @@ Shader "SpaceMission/PlaneGrid"
                 float4 vertex : SV_POSITION;
                 float3 worldPos : TEXCOORD0;
                 float3 worldNormal : TEXCOORD1;
+                float2 local : TEXCOORD2;
+                fixed4 tint : COLOR;
             };
 
             float4x4 _MissionWorldToGrid;
@@ -57,6 +60,8 @@ Shader "SpaceMission/PlaneGrid"
                 o.vertex = UnityObjectToClipPos(v.vertex);
                 o.worldPos = mul(unity_ObjectToWorld, v.vertex).xyz;
                 o.worldNormal = UnityObjectToWorldNormal(v.normal);
+                o.local = v.vertex.xz;
+                o.tint = v.tint;
                 return o;
             }
 
@@ -72,13 +77,13 @@ Shader "SpaceMission/PlaneGrid"
                 float fade = (1.0 - smoothstep(_FadeStart, _FadeEnd, dist)) * up;
                 clip(fade - 0.001);
 
-                float2 coord = mul(_MissionWorldToGrid, float4(i.worldPos, 1)).xz / max(_GridSize, 0.01) + 0.5;
+                float2 coord = i.local / max(_GridSize, 0.01) + 0.5;
                 float2 deriv = max(fwidth(coord), float2(1e-4, 1e-4));
                 float2 cell = abs(frac(coord - 0.5) - 0.5) / deriv;
                 float gridLine = 1.0 - saturate(min(cell.x, cell.y) * 0.55);
                 gridLine = pow(gridLine, _LineSharpness);
 
-                fixed4 col = lerp(_FillColor, _LineColor, gridLine);
+                fixed4 col = lerp(i.tint, fixed4(_LineColor.rgb,0.83), gridLine);
                 float3 delta = i.worldPos - _MissionTarget.xyz;
                 float r = length(delta.xz);
                 float aa = max(fwidth(r), 0.001);
