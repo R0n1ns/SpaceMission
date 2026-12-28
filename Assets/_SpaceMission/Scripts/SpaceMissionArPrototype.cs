@@ -325,11 +325,12 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         UpdateSafeArea(true);
 
         header = Dock(safe, "Mission", true, 148);
-        Label(header, "SPACE MISSION", 18, TextAnchor.MiddleLeft, 0, 0.67f, 0.44f, 1);
+        var rescan = AddButton(header,"Сканировать заново",0,.44f,.67f,1,RestartScan);
+        rescan.GetComponent<Image>().color = new Color(.07f,.34f,.33f);
         var mode = AddButton(header, "Стол", 0.44f, 0.72f, 0.67f, 1, TogglePaper);
         mode.GetComponent<Image>().color = Accent;
         modeText = mode.GetComponentInChildren<Text>();
-        AddButton(header, "Заново", 0.72f, 1, 0.67f, 1, Restart);
+        AddButton(header, "Новая игра", 0.72f, 1, 0.67f, 1, Restart);
         objective = Label(header, "", 16, TextAnchor.MiddleLeft, 0, 0.34f, 0.85f, 0.67f);
         count = Label(header, "", 16, TextAnchor.MiddleRight, 0.85f, 0.34f, 1, 0.67f);
         status = Label(header, "", 16, TextAnchor.MiddleLeft, 0, 0, 1, 0.34f);
@@ -763,15 +764,38 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         previewStation = false;
     }
 
+    float scanStarted = -10;
+    void RestartScan()
+    {
+        if (solving || Time.unscaledTime-scanStarted < 1f) return;
+        scanStarted = Time.unscaledTime;
+        // Keep the existing layout in PlayerPrefs. Only the physical registration expires.
+        ClearScene();
+        dragging = false;
+        quietUntil = Time.realtimeSinceStartup+.45f;
+        invalidSince = lastPoseTime = lastFrame = trackingSince = lostSince = -1;
+        frameStamp = -1;
+        cachedScan = default;
+        if (pausedAR)
+        {
+            restartSession = true;
+            ResumeScan();
+        }
+        else if (session && session.subsystem?.running == true) session.Reset();
+        RefreshPaperUI();
+        ShowStatus("Поиск начат заново. Покажите край стола.",1.2f);
+        Debug.Log($"[SpaceMission] rescan manual={paper} saved={PlayerPrefs.HasKey(SourceKey)}");
+    }
+
     void Restart()
     {
-        if (pausedAR) { ResumeScan(); return; }
+        if (pausedAR) { ShowStatus("Сначала нажмите «Повторить»."); return; }
         if (!previewStation)
         {
             if (PlayerPrefs.HasKey(SourceKey) && Time.unscaledTime > eraseUntil)
             {
                 eraseUntil = Time.unscaledTime + 3;
-                ShowStatus("Нажмите «Заново» ещё раз, чтобы стереть раскладку.", 3f);
+                ShowStatus("Ещё раз «Новая игра» удалит станцию.", 3f);
                 return;
             }
             PlayerPrefs.SetString(SaveKey, "{\"version\":2,\"modules\":[]}");
@@ -870,7 +894,11 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         var button = rect.gameObject.AddComponent<Button>();
         button.targetGraphic = image;
         button.onClick.AddListener(action);
-        Label(rect, title, 15, TextAnchor.MiddleCenter, 0, 0, 1, 1);
+        var caption = Label(rect, title, 15, TextAnchor.MiddleCenter, 0, 0, 1, 1);
+        Fit(caption.rectTransform,0,0,1,1,3);
+        caption.resizeTextForBestFit = true;
+        caption.resizeTextMinSize = 11;
+        caption.resizeTextMaxSize = 15;
         return button;
     }
 }

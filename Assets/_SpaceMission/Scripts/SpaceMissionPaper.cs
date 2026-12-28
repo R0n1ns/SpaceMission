@@ -380,7 +380,7 @@ public sealed partial class SpaceMissionArPrototype
             Debug.LogWarning($"[SpaceMission] invalid layout: {ex.Message}");
             ClearFrame();
             RefreshPaperUI();
-            ShowStatus("Ошибка сохранения. «Заново» для сброса.");
+            ShowStatus("Ошибка сохранения. «Новая игра» для сброса.");
             return;
         }
         if (field == null)
