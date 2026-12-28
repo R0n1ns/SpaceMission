@@ -134,6 +134,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
         Debug.LogWarning($"[SpaceMission] pause rssMB={residentMb} low={lowMemory} jump={jump} stalled={stalled}");
         pausedAR = true;
+        if (draft) draft.SetActive(false);
         restartSession = stalled || residentMb >= 1800;
         dragging = false;
         candidate = null;
@@ -175,6 +176,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
             candidate = null;
             history.Reset();
             if (!board && !HasOutline) surface = null;
+            nextScan = 0;
         }
         else if (trackingSince < 0) trackingSince = Time.unscaledTime;
     }
@@ -385,7 +387,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
     void ReadPlacementTouch()
     {
         var screen = UnityEngine.InputSystem.Touchscreen.current;
-        if (screen == null || previewStation) { dragging = false; return; }
+        if (screen == null || previewStation || !Ready) { dragging = false; return; }
         var touch = screen.primaryTouch;
         var phase = touch.phase.ReadValue();
         touchPosition = touch.position.ReadValue();
@@ -416,7 +418,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         if (bound && !pausedAR && (!anchor || !board || !Ready))
         {
             if (lostSince < 0) lostSince = Time.unscaledTime;
-            if (!anchor || !board || Time.unscaledTime-lostSince > 6)
+            if (!anchor || !board || (ARSession.state == ARSessionState.SessionTracking && Time.unscaledTime-lostSince > 15))
             {
                 ClearScene();
                 RefreshPaperUI();
@@ -458,7 +460,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
             nextProbe = Time.unscaledTime + 1f;
             var cameraPose = view.transform;
             string field = anchor ? $"anchor={anchor.trackableId}/{anchor.trackingState} center={stationOrigin:F4} rot={stationRotation:F4} screen={view.WorldToScreenPoint(stationOrigin)} edge={view.WorldToScreenPoint(CellPosition(Vector2Int.right))} step={CellSize:F4}" : "scanning";
-            Debug.Log($"[SpaceMission] t={Time.unscaledTime:F3} plane={surface?.trackableId} camera={cameraPose.position:F4} rot={cameraPose.rotation:F4} rssMB={residentMb} age={Time.realtimeSinceStartup-lastFrame:F3} corners={corners} ref={reference?.trackingState} samples={history.Samples} travel={history.Travel:F3} planeY={surface?.center.y:F4} {field}");
+            Debug.Log($"[SpaceMission] t={Time.unscaledTime:F3} plane={surface?.trackableId} camera={cameraPose.position:F4} rot={cameraPose.rotation:F4} rssMB={residentMb} age={Time.realtimeSinceStartup-lastFrame:F3} corners={corners} recovering={recovering} ref={reference?.trackingState} samples={history.Samples} travel={history.Travel:F3} planeY={surface?.center.y:F4} {field}");
         }
         var state = ARSession.state;
         int planeCount = planes != null ? planes.trackables.count : -1;
@@ -513,7 +515,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
     void Place(bool preview)
     {
         if (pausedAR) { if (!dragging) ResumeScan(); return; }
-        if (solving || (preview && (paper || board))) return;
+        if (solving || (preview && (paper || board || HasOutline))) return;
         if (!preview && !board)
         {
             if (recovering) { RecoverPoint(); return; }

@@ -119,7 +119,7 @@ public sealed partial class SpaceMissionArPrototype
                 draft.transform.SetPositionAndRotation(reference.transform.TransformPoint(field.Center),
                     reference.transform.rotation * Quaternion.LookRotation(Vector3.Cross(field.Right,Vector3.up)));
         }
-        if (!CanMark) { dragging=false; nextScan=0; }
+        if (!Ready || !ReferenceReady) { dragging=false; nextScan=0; }
     }
     bool bound;
 
