@@ -21,13 +21,25 @@
       "uv": "map1 на каждом из шести мешей",
       "dependencies": [],
       "required_actions": ["Проверить на Android при включении модели в AR-сцену"]
-    }
+    },
+    {"asset_id":"firstcrew.landing_grid","category":"Station","source_path":"Assets/_SpaceMission/Scripts/FirstCrew/Station.cs","author":"Space Mission","license":"NOASSERTION","purpose":"Landing grid","status":"runtime_mesh","material_count":1,"dependencies":["FirstCrew/Hull"]},
+    {"asset_id":"firstcrew.command_module","category":"Station","source_path":"Assets/_SpaceMission/Scripts/FirstCrew/Station.cs","author":"Space Mission","license":"NOASSERTION","purpose":"Command module","status":"runtime_mesh","material_count":1,"dependencies":["FirstCrew/Hull"]},
+    {"asset_id":"firstcrew.antenna","category":"Station","source_path":"Assets/_SpaceMission/Scripts/FirstCrew/Station.cs","author":"Space Mission","license":"NOASSERTION","purpose":"Antenna","status":"runtime_mesh","material_count":1,"dependencies":["FirstCrew/Hull"]},
+    {"asset_id":"firstcrew.habitat","category":"Station","source_path":"Assets/_SpaceMission/Scripts/FirstCrew/Station.cs","author":"Space Mission","license":"NOASSERTION","purpose":"Habitat","status":"runtime_mesh","material_count":1,"dependencies":["FirstCrew/Hull"]},
+    {"asset_id":"firstcrew.solar_mast","category":"Station","source_path":"Assets/_SpaceMission/Scripts/FirstCrew/Station.cs","author":"Space Mission","license":"NOASSERTION","purpose":"Solar mast","status":"runtime_mesh","material_count":1,"dependencies":["FirstCrew/Hull"]},
+    {"asset_id":"firstcrew.port_wing","category":"Station","source_path":"Assets/_SpaceMission/Scripts/FirstCrew/Station.cs","author":"Space Mission","license":"NOASSERTION","purpose":"Port wing","status":"runtime_mesh","material_count":1,"dependencies":["FirstCrew/Hull"]},
+    {"asset_id":"firstcrew.starboard_wing","category":"Station","source_path":"Assets/_SpaceMission/Scripts/FirstCrew/Station.cs","author":"Space Mission","license":"NOASSERTION","purpose":"Starboard wing","status":"runtime_mesh","material_count":1,"dependencies":["FirstCrew/Hull"]},
+    {"asset_id":"firstcrew.converter","category":"Station","source_path":"Assets/_SpaceMission/Scripts/FirstCrew/Station.cs","author":"Space Mission","license":"NOASSERTION","purpose":"Converter","status":"runtime_mesh","material_count":1,"dependencies":["FirstCrew/Hull"]},
+    {"asset_id":"firstcrew.damaged_converter","category":"Station","source_path":"Assets/_SpaceMission/Scripts/FirstCrew/Station.cs","author":"Space Mission","license":"NOASSERTION","purpose":"Damaged converter","status":"runtime_mesh","material_count":1,"dependencies":["FirstCrew/Hull"]},
+    {"asset_id":"firstcrew.vega_vehicle","category":"Station","source_path":"Assets/_SpaceMission/Scripts/FirstCrew/Station.cs","author":"Space Mission","license":"NOASSERTION","purpose":"Vega vehicle","status":"runtime_mesh","material_count":1,"dependencies":["FirstCrew/Hull"]},
+    {"asset_id":"firstcrew.docking_collar","category":"Station","source_path":"Assets/_SpaceMission/Scripts/FirstCrew/Station.cs","author":"Space Mission","license":"NOASSERTION","purpose":"Docking collar","status":"runtime_mesh","material_count":1,"dependencies":["FirstCrew/Hull"]},
+    {"asset_id":"firstcrew.powered_windows","category":"Station","source_path":"Assets/_SpaceMission/Scripts/FirstCrew/Station.cs","author":"Space Mission","license":"NOASSERTION","purpose":"Powered windows","status":"runtime_mesh","material_count":1,"dependencies":["FirstCrew/Hull"]},
+    {"asset_id":"firstcrew.arrival","category":"Station","source_path":"Assets/_SpaceMission/Scripts/FirstCrew/Station.cs","author":"Space Mission","license":"NOASSERTION","purpose":"Arrival","status":"runtime_mesh","material_count":1,"dependencies":["FirstCrew/Hull"]}
   ],
-  "pending_requirements": [
-    { "purpose": "Сборка станции", "candidate": "Корпус и совместимый стыкуемый модуль", "priority": "pilot", "status": "source_needed" },
-    { "purpose": "Питание", "candidate": "Солнечная панель с шарниром", "priority": "scenario", "status": "confirm_scope" },
-    { "purpose": "Связь", "candidate": "Антенна с подвижной частью", "priority": "scenario", "status": "confirm_scope" },
-    { "purpose": "Диагностика", "candidate": "Прибор и сменный блок", "priority": "scenario", "status": "confirm_scope" },
-    { "purpose": "Стыковка", "candidate": "Корабль и совместимый порт станции", "priority": "scenario", "status": "confirm_scope" }
-  ]
+  "runtime_resources": {
+    "icons": {"count": 10, "size": "96x96", "source": "Assets/_SpaceMission/Scripts/FirstCrew/Instruments.cs"},
+    "sounds": {"count": 6, "source": "Assets/_SpaceMission/Scripts/FirstCrew/FirstCrewGame.cs"},
+    "background": "Assets/_SpaceMission/Shaders/Orbit.shader"
+  },
+  "pending_requirements": []
 }

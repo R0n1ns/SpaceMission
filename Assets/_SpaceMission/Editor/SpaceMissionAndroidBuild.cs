@@ -5,8 +5,8 @@ using UnityEditor.Build.Reporting;
 
 public static class SpaceMissionAndroidBuild
 {
-    const string ScenePath = "Assets/_SpaceMission/Scenes/ARPrototype.unity";
-    const string ApkPath = "Builds/Android/SpaceMission.apk";
+    const string ScenePath = "Assets/_SpaceMission/Scenes/MissionAR.unity";
+    const string ApkPath = "Builds/Android/SpaceMission-FirstCrew.apk";
 
     [MenuItem("Space Mission/Build Android APK")]
     public static void Build()
@@ -17,6 +17,7 @@ public static class SpaceMissionAndroidBuild
         if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
             throw new BuildFailedException("Select Android as the active build profile first.");
 
+        FirstCrewChecks.Run();
         Directory.CreateDirectory(Path.GetDirectoryName(ApkPath));
         bool previousBundleSetting = EditorUserBuildSettings.buildAppBundle;
         try
