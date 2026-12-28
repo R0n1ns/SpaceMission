@@ -324,20 +324,38 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         safe = Element("Safe Area", ui.transform);
         UpdateSafeArea(true);
 
-        header = Dock(safe, "Mission", true, 148);
+        header = Dock(safe, "Mission", true, 158);
         var rescan = AddButton(header,"Сканировать заново",0,.44f,.67f,1,RestartScan);
         rescan.GetComponent<Image>().color = new Color(.07f,.34f,.33f);
         var mode = AddButton(header, "Стол", 0.44f, 0.72f, 0.67f, 1, TogglePaper);
         mode.GetComponent<Image>().color = Accent;
         modeText = mode.GetComponentInChildren<Text>();
         AddButton(header, "Новая игра", 0.72f, 1, 0.67f, 1, Restart);
-        objective = Label(header, "", 16, TextAnchor.MiddleLeft, 0, 0.34f, 0.85f, 0.67f);
-        count = Label(header, "", 16, TextAnchor.MiddleRight, 0.85f, 0.34f, 1, 0.67f);
-        status = Label(header, "", 16, TextAnchor.MiddleLeft, 0, 0, 1, 0.34f);
-        status.text = "Наведите прицел на пол или стол.";
+        objective = Label(header, "", 16, TextAnchor.MiddleLeft, 0, 0.37f, 0.86f, 0.66f);
+        count = Label(header, "", 16, TextAnchor.MiddleRight, 0.86f, 0.37f, 1, 0.66f);
+        status = Label(header, "", 16, TextAnchor.MiddleLeft, 0, 0, 1, 0.38f);
+        status.resizeTextForBestFit = true;
+        status.resizeTextMinSize = 12;
+        status.resizeTextMaxSize = 16;
+        objective.fontStyle = FontStyle.Bold;
+        objective.resizeTextForBestFit = true;
+        objective.resizeTextMinSize = 12;
+        objective.resizeTextMaxSize = 17;
+        for (int i=0;i<steps.Length;i++)
+        {
+            var bar = Element("Step "+(i+1),header);
+            Fit(bar,.02f+i*.192f,.35f,.206f+i*.192f,.38f,0);
+            steps[i]=bar.gameObject.AddComponent<Image>();
+            steps[i].raycastTarget=false;
+        }
         UpdateMission();
 
         controls = Dock(safe, "Module Controls", false, 132);
+        scanGuide = Label(controls,"",15,TextAnchor.MiddleCenter,0,.5f,1,1);
+        scanGuide.color = new Color(.71f,.88f,1);
+        scanGuide.resizeTextForBestFit=true;
+        scanGuide.resizeTextMinSize=12;
+        scanGuide.resizeTextMaxSize=16;
         for (int i = 0; i < ModuleNames.Length; i++)
         {
             int index = i;
@@ -449,8 +467,86 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
             crosshair.rectTransform.localScale = new Vector3(pulse, pulse, 1f);
         }
 
-        if (Time.unscaledTime >= statusHoldUntil && status.text != aim.Hint)
-            status.text = aim.Hint;
+        UpdateGuide(aim);
+    }
+
+    readonly Image[] steps = new Image[5];
+    Text scanGuide;
+    int previousStep;
+    void UpdateGuide(AimInfo aim)
+    {
+        bool building = board || previewStation;
+        int step = building ? 5 : draft ? 4 : recovering || corners>0 || aim.Valid ? 3 :
+            checkingHeight && Ready ? 2 : 1;
+        string hint = aim.Hint;
+        string title = "";
+        string help = "";
+        if (pausedAR)
+        {
+            title = "Пауза AR";
+            hint = lowMemory || residentMb>=1800 ?
+                "Освободите память и нажмите «Повторить»." :
+                "Покажите стол при хорошем свете и нажмите «Повторить».";
+        }
+        else if (recovering)
+        {
+            title = "Восстановление · сохранено "+corners+"/4";
+            help = recoveryFirst ? "Повторно укажите прежний угол №2." :
+                "Найдите тот же стол и укажите прежний угол №1.";
+            if (aim.Valid) hint = help;
+        }
+        else if (HasOutline && !CanMark)
+        {
+            title = paper ? "Сохранено точек · "+corners+"/4" : "Контур сохранён";
+            hint = "Верните стол в кадр. Подождите, пока метки появятся снова.";
+        }
+        else if (!building)
+        {
+            switch (step)
+            {
+                case 1:
+                    title = "Поиск стола";
+                    help = "Покажите край стола. На однотонный стол положите лист с текстом.";
+                    break;
+                case 2:
+                    title = "Проверка плоскости";
+                    help = "Сместите телефон вбок на 7 см. Держите прицел на том же столе.";
+                    break;
+                case 3:
+                    title = paper ? "Углы стола · "+corners+"/4" : "Плоскость найдена";
+                    help = paper ? "Касайтесь углов в любом порядке. «Убрать» отменяет последнюю точку." :
+                        "Нажмите «Контур». Для ручной разметки выберите «4 точки».";
+                    break;
+                case 4:
+                    title = "Проверка контура · "+field.Cells.Count+" клеток";
+                    help = paper ? "Коснитесь номера, чтобы заменить угол. «Закрепить» создаст якорь." :
+                        "Проверьте, что контур лежит на столе. «Убрать» вернёт к поиску.";
+                    break;
+            }
+        }
+        else if (board && !Ready) hint = "Верните камеру к станции. Дождитесь восстановления якоря.";
+        else if (board && !finished && aim.Valid)
+            hint = placed.Count==0 ? "Коснитесь голубой или зелёной клетки для платформы." :
+                "Установите выбранный модуль рядом с уже поставленным.";
+        if (!building)
+        {
+            objective.text = (paper ? "4 точки · " : "Авто · ")+title;
+            count.text = step+"/5";
+            scanGuide.text = help.Length>0 ? help : "«Сканировать заново» сбросит разметку и сохранит станцию.";
+        }
+        scanGuide.gameObject.SetActive(!building);
+        if (previousStep!=step)
+        {
+            previousStep=step;
+            for (int i=0;i<steps.Length;i++)
+                steps[i].color = i<step-1 ? GoodTint : i==step-1 ? new Color(.28f,.8f,1) : Accent;
+            Debug.Log($"[SpaceMission] step={step} manual={paper} corners={corners}");
+        }
+        if (Time.unscaledTime >= statusHoldUntil)
+        {
+            status.text=hint;
+            status.color=aim.Tone==AimTone.Warning ? WarningTint : Color.white;
+        }
     }
 
     float nextProbe;
@@ -509,6 +605,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
     void ShowStatus(string message, float hold = MessageHold)
     {
+        status.color=Color.white;
         status.text = message;
         statusHoldUntil = Time.unscaledTime + hold;
     }
@@ -775,6 +872,8 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         quietUntil = Time.realtimeSinceStartup+.45f;
         invalidSince = lastPoseTime = lastFrame = trackingSince = lostSince = -1;
         frameStamp = -1;
+        checkingHeight = false;
+        previousStep = 0;
         cachedScan = default;
         if (pausedAR)
         {

@@ -244,26 +244,24 @@ public sealed partial class SpaceMissionArPrototype
     void RefreshPaperUI()
     {
         eraseUntil = -1;
+        previousStep = 0;
+        nextScan = 0;
         bool marking = !board && !previewStation;
         foreach (var button in selectors) button.gameObject.SetActive(!marking);
+        scanGuide.gameObject.SetActive(marking);
         controls.Find("Повернуть").gameObject.SetActive(!marking);
         modeText.text = board ? "Привязать" : paper ? "Авто" : "4 точки";
         placeText.text = !marking ? "Разместить" : draft ? "Закрепить" : paper ? "Отметить" : "Контур";
         UpdateMission();
         if (marking)
         {
-            objective.text = draft ? $"Целых клеток: {field.Cells.Count}. Убрать — изменить" :
-                paper ? $"Углы стола в любом порядке · {corners}/4" : "Авто · наведите на поверхность";
-            if (recovering)
-            {
-                objective.text = $"Сохранено {corners}/4 · укажите угол {(recoveryFirst ? 2 : 1)}";
-                placeText.text = "Привязать";
-            }
+            if (recovering) placeText.text = "Привязать";
             count.text = "";
         }
         statusHoldUntil = 0;
     }
 
+    bool checkingHeight;
     float nextScan;
     AimInfo cachedScan;
     AimInfo Scan(bool force=false)
@@ -275,6 +273,7 @@ public sealed partial class SpaceMissionArPrototype
 
     AimInfo ScanNow()
     {
+        checkingHeight=false;
         if (!Ready || (!recovering && !CanMark) || !view || !raycasts || (recoveryFirst && !ReferenceReady))
             return AimInfo.Blocked("Подождите, идёт поиск поверхности.", AimTone.Neutral);
         // The first point selects a verified plane. Its estimated boundary can
@@ -299,9 +298,12 @@ public sealed partial class SpaceMissionArPrototype
                 if (!recovering && corners > 0 && plane != surface)
                     return AimInfo.Blocked("Выберите точку на том же столе.", AimTone.Warning);
                 var point = hit.pose.position;
+                checkingHeight=true;
                 float height = view.transform.position.y-point.y;
                 if (height < .18f || height > 1.1f)
-                    return AimInfo.Blocked("Высота 18–110 см. Проверьте, где стол.", AimTone.Warning);
+                    return AimInfo.Blocked(height < .18f ?
+                        "Поднимите телефон выше и наведите на стол сверху." :
+                        "Возможно, виден пол. Поднесите телефон ближе к столу.", AimTone.Warning);
                 if (!ConfirmSurface(plane,point))
                     return AimInfo.Blocked(history.Travel < SurfaceHistory.RequiredTravel ?
                         $"Ведите вбок над столом · {history.Travel*100:F0}/{SurfaceHistory.RequiredTravel*100:F0} см" :
@@ -310,7 +312,7 @@ public sealed partial class SpaceMissionArPrototype
                     $"До поверхности {height*100:F0} см. Нажмите «Контур».");
             }
         }
-        return AimInfo.Blocked("Покажите край стола и лист с текстом.", AimTone.Neutral);
+        return AimInfo.Blocked("Медленно ведите камеру вдоль края стола до появления шкалы движения.", AimTone.Neutral);
     }
 
     static bool NearBoundary(ARPlane plane, Vector3 world)
