@@ -534,6 +534,12 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
             count.text = step+"/5";
             scanGuide.text = help.Length>0 ? help : "«Сканировать заново» сбросит разметку и сохранит станцию.";
         }
+        else if (board)
+        {
+            objective.text = pausedAR ? "5/5 · Пауза AR" : !Ready ? "5/5 · Восстановление якоря" :
+                finished ? "5/5 · Станция готова" : placed.Count==0 ?
+                "5/5 · Установите платформу" : "5/5 · Соберите все четыре модуля";
+        }
         scanGuide.gameObject.SetActive(!building);
         if (previousStep!=step)
         {
