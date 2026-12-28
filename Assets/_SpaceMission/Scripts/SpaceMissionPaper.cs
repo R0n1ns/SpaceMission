@@ -17,7 +17,7 @@ public sealed partial class SpaceMissionArPrototype
     bool HasOutline => !bound && (corners > 0 || draft);
     bool ReferenceReady => reference && reference.trackingState == TrackingState.Tracking &&
         surface && Usable(surface) && Mathf.Abs(surface.center.y-markHeight) <= .015f;
-    bool CanMark => Ready && (!HasOutline || ReferenceReady);
+    bool CanMark => Ready && !recovering && (!HasOutline || ReferenceReady);
     Vector3 WorldMark(Vector2 mark) =>
         reference.transform.TransformPoint(new Vector3(mark.x,0,mark.y));
     Vector2 LocalMark(Vector3 point)
@@ -41,9 +41,77 @@ public sealed partial class SpaceMissionArPrototype
         return true;
     }
 
+    bool recovering, recoveryFirst;
+    float outlineLost = -1;
+
+    void BeginRecovery()
+    {
+        ForgetReference();
+        if (draft) draft.SetActive(false);
+        if (!paper) ClearFrame();
+        recovering = corners>0;
+        recoveryFirst = false;
+        outlineLost = -1;
+        surface = candidate = null;
+        history.Reset();
+        nextScan = 0;
+        RefreshPaperUI();
+        Debug.Log($"[SpaceMission] rebind corners={corners}");
+    }
+
+    void RecoverPoint()
+    {
+        var aim = Scan(true);
+        if (!aim.Valid) { ShowStatus(aim.Hint); return; }
+        if (!recoveryFirst)
+        {
+            if (!StartReference(aim.Position)) return;
+            recoveryFirst = true;
+            if (corners>1) { RefreshPaperUI(); nextScan=0; return; }
+        }
+        if (corners>1)
+        {
+            var direction = LocalMark(aim.Position);
+            if (!SurfaceHistory.TryAlignment(marks[1]-marks[0],direction,out float angle))
+            {
+                ShowStatus("Проверьте положение второго угла.");
+                return;
+            }
+            var pivot = marks[0];
+            float c = Mathf.Cos(angle), sn = Mathf.Sin(angle);
+            for (int i=0;i<corners;i++)
+            {
+                var v = marks[i]-pivot;
+                marks[i] = new Vector2(c*v.x-sn*v.y,sn*v.x+c*v.y);
+            }
+        }
+        else marks[0]=Vector2.zero;
+        recoveryFirst = recovering = false;
+        nextScan = 0;
+        if (draft)
+        {
+            DiscardDraft();
+            field = StationField.Fit(marks,0,true,ReadLayout());
+            if (field == null) { BeginRecovery(); return; }
+            BuildDraft();
+        }
+        RefreshPaperUI();
+        Debug.Log($"[SpaceMission] restored corners={corners}");
+    }
+
     void UpdateOutline()
     {
-        if (!HasOutline) return;
+        if (!HasOutline || pausedAR || (recovering && !recoveryFirst)) return;
+        if (Ready && !ReferenceReady)
+        {
+            if (outlineLost < 0) outlineLost = Time.unscaledTime;
+            if (Time.unscaledTime-outlineLost > 5)
+            {
+                BeginRecovery();
+                return;
+            }
+        }
+        else outlineLost = -1;
         if (draft)
         {
             draft.SetActive(CanMark);
@@ -71,6 +139,8 @@ public sealed partial class SpaceMissionArPrototype
         DiscardDraft();
         ForgetReference();
         corners = 0;
+        recovering = recoveryFirst = false;
+        outlineLost = -1;
         nextScan = 0;
     }
 
@@ -184,6 +254,11 @@ public sealed partial class SpaceMissionArPrototype
         {
             objective.text = draft ? $"Целых клеток: {field.Cells.Count}. Убрать — изменить" :
                 paper ? $"Углы стола в любом порядке · {corners}/4" : "Авто · наведите на поверхность";
+            if (recovering)
+            {
+                objective.text = $"Сохранено {corners}/4 · укажите угол {(recoveryFirst ? 2 : 1)}";
+                placeText.text = "Привязать";
+            }
             count.text = "";
         }
         statusHoldUntil = 0;
@@ -200,11 +275,11 @@ public sealed partial class SpaceMissionArPrototype
 
     AimInfo ScanNow()
     {
-        if (!CanMark || !view || !raycasts)
+        if (!Ready || (!recovering && !CanMark) || !view || !raycasts || (recoveryFirst && !ReferenceReady))
             return AimInfo.Blocked("Подождите, идёт поиск поверхности.", AimTone.Neutral);
         // The first point selects a verified plane. Its estimated boundary can
         // stop short of an actual table edge, especially on dark furniture.
-        if (paper && corners > 0 && surface && Usable(surface))
+        if (paper && corners > 0 && (!recovering || recoveryFirst) && surface && Usable(surface))
         {
             var ray = view.ScreenPointToRay(AimPixel);
             var horizontal = new Plane(reference.transform.up,reference.transform.position);
@@ -221,7 +296,7 @@ public sealed partial class SpaceMissionArPrototype
             foreach (var hit in hits)
             {
                 if (hit.trackable is not ARPlane plane || !Usable(plane)) continue;
-                if (corners > 0 && plane != surface)
+                if (!recovering && corners > 0 && plane != surface)
                     return AimInfo.Blocked("Выберите точку на том же столе.", AimTone.Warning);
                 var point = hit.pose.position;
                 float height = view.transform.position.y-point.y;

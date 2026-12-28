@@ -11,6 +11,10 @@ static class GridChecks
 
     static void Main()
     {
+        Check(SurfaceHistory.TryAlignment(new Vector2(.3f,0),new Vector2(0,.3f),out float yaw)
+            && Mathf.Abs(yaw-Mathf.PI/2)<.0001f,"recover rotation");
+        Check(!SurfaceHistory.TryAlignment(Vector2.right*.3f,Vector2.right*.5f,out _),"reject wrong edge");
+        Check(!SurfaceHistory.TryAlignment(Vector2.zero,Vector2.zero,out _),"reject missing edge");
         var history = new SurfaceHistory();
         for (int i=0; i<16; i++)
             Check(!history.Observe(true,i*.1f,Vector3.up*i*.03f,.7f),"vertical motion alone");

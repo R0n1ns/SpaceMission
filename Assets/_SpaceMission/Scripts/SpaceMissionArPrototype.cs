@@ -68,7 +68,8 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
     float lastFrame = -1, lastPoseTime = -1, pollMemory, invalidSince = -1;
     Vector3 previousEye;
     int residentMb;
-    bool pausedAR, lowMemory;
+    bool pausedAR, lowMemory, restartSession;
+    float quietUntil;
 
     void CameraFrame(ARCameraFrameEventArgs frame)
     {
@@ -119,11 +120,26 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         else invalidSince = -1;
         bool stalled = invalidSince >= 0 && now-invalidSince > 9 &&
             (running || ARSession.state == ARSessionState.SessionInitializing);
-        if (!lowMemory && residentMb < 1800 && !jump && !stalled) return;
+        if (jump)
+        {
+            quietUntil = now + .75f;
+            trackingSince = -1;
+            candidate = null;
+            history.Reset();
+            nextScan = 0;
+            dragging = false;
+            Debug.LogWarning($"[SpaceMission] pose jump, retaining corners={corners}");
+        }
+        if (!lowMemory && residentMb < 1800 && !stalled) return;
 
         Debug.LogWarning($"[SpaceMission] pause rssMB={residentMb} low={lowMemory} jump={jump} stalled={stalled}");
         pausedAR = true;
-        ClearScene();
+        restartSession = stalled || residentMb >= 1800;
+        dragging = false;
+        candidate = null;
+        history.Reset();
+        if (restartSession && bound) ClearScene();
+        if (restartSession && HasOutline) BeginRecovery();
         RefreshPaperUI();
         session.enabled = false;
         cameraFeed.enabled = false;
@@ -139,12 +155,13 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         lastFrame = lastPoseTime = trackingSince = invalidSince = -1;
         session.enabled = true;
         cameraFeed.enabled = true;
-        session.Reset();
+        if (restartSession) session.Reset();
+        restartSession = false;
         nextScan = 0;
         RefreshPaperUI();
     }
 
-    bool Tracking => !pausedAR && (!cameraFeed || (lastFrame >= 0 &&
+    bool Tracking => !pausedAR && Time.realtimeSinceStartup >= quietUntil && (!cameraFeed || (lastFrame >= 0 &&
         Time.realtimeSinceStartup-lastFrame < .45f)) && ARSession.state == ARSessionState.SessionTracking &&
         (!board || (anchor && anchor.trackingState == TrackingState.Tracking));
 
@@ -396,7 +413,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         GuardSession();
         UpdateTracking();
         UpdateOutline();
-        if (bound && (!anchor || !board || !Ready))
+        if (bound && !pausedAR && (!anchor || !board || !Ready))
         {
             if (lostSince < 0) lostSince = Time.unscaledTime;
             if (!anchor || !board || Time.unscaledTime-lostSince > 6)
@@ -499,6 +516,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         if (solving || (preview && (paper || board))) return;
         if (!preview && !board)
         {
+            if (recovering) { RecoverPoint(); return; }
             if (!CanMark) return;
             if (draft)
             {
@@ -602,6 +620,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         if (pausedAR) return AimInfo.Blocked(lowMemory || residentMb >= 1800 ?
             "Мало памяти. Закройте лишние приложения." :
             "Сбой слежения. Наведите на детали и повторите.", AimTone.Warning);
+        if (recovering) return Scan();
         if (HasOutline && !CanMark)
             return AimInfo.Blocked("Точки сохранены. Верните стол в кадр.", AimTone.Warning);
         if (ARSession.state != ARSessionState.SessionTracking)
@@ -694,6 +713,13 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
     void Undo()
     {
         if (pausedAR || solving || (board && !Ready)) return;
+        if (recovering && recoveryFirst)
+        {
+            ForgetReference();
+            recoveryFirst=false;
+            RefreshPaperUI();
+            return;
+        }
         if (draft && !paper) { ClearFrame(); RefreshPaperUI(); return; }
         if (paper && !board && corners > 0)
         {

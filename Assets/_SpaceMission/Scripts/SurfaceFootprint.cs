@@ -34,6 +34,13 @@ internal sealed class SurfaceHistory
         Travel = 0;
     }
 
+    internal static bool TryAlignment(Vector2 saved, Vector2 observed, out float angle)
+    {
+        angle = Mathf.Atan2(observed.y,observed.x)-Mathf.Atan2(saved.y,saved.x);
+        return saved.magnitude >= .025f && observed.magnitude >= .025f &&
+            Mathf.Abs(saved.magnitude-observed.magnitude) <= Mathf.Min(.025f,saved.magnitude*.1f);
+    }
+
     internal static bool PoseJump(float elapsed,float distance) =>
         elapsed >= 0 && distance > .12f+3f*elapsed;
 
