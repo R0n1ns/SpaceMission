@@ -11,7 +11,48 @@ public sealed partial class SpaceMissionArPrototype
     StationField field;
     GameObject draft;
     Mesh boardMesh;
-    float markHeight, lostSince = -1;
+    float lostSince = -1;
+    ARAnchor reference;
+    float markHeight => reference ? reference.transform.position.y : 0;
+    bool HasOutline => !bound && (corners > 0 || draft);
+    bool ReferenceReady => reference && reference.trackingState == TrackingState.Tracking &&
+        surface && Usable(surface) && Mathf.Abs(surface.center.y-markHeight) <= .015f;
+    bool CanMark => Ready && (!HasOutline || ReferenceReady);
+    Vector3 WorldMark(Vector2 mark) =>
+        reference.transform.TransformPoint(new Vector3(mark.x,0,mark.y));
+    Vector2 LocalMark(Vector3 point)
+    {
+        var local = reference.transform.InverseTransformPoint(point);
+        return new Vector2(local.x,local.z);
+    }
+
+    void ForgetReference()
+    {
+        if (reference) Destroy(reference.gameObject);
+        reference = null;
+    }
+
+    bool StartReference(Vector3 point)
+    {
+        if (!anchors || anchors.subsystem?.running != true || !surface || !Usable(surface)) return false;
+        reference = anchors.AttachAnchor(surface,new Pose(point,Quaternion.identity));
+        if (!reference) return false;
+        Debug.Log($"[SpaceMission] outline={reference.trackableId} corners={corners}");
+        return true;
+    }
+
+    void UpdateOutline()
+    {
+        if (!HasOutline) return;
+        if (draft)
+        {
+            draft.SetActive(CanMark);
+            if (CanMark)
+                draft.transform.SetPositionAndRotation(reference.transform.TransformPoint(field.Center),
+                    reference.transform.rotation * Quaternion.LookRotation(Vector3.Cross(field.Right,Vector3.up)));
+        }
+        if (!CanMark) { dragging=false; nextScan=0; }
+    }
     bool bound;
 
     void DiscardDraft()
@@ -28,7 +69,9 @@ public sealed partial class SpaceMissionArPrototype
     void ClearFrame()
     {
         DiscardDraft();
+        ForgetReference();
         corners = 0;
+        nextScan = 0;
     }
 
     void SetupTableUI()
@@ -52,7 +95,12 @@ public sealed partial class SpaceMissionArPrototype
     {
         for (int i=0; i<dots.Length; i++)
         {
-            var point = view.WorldToScreenPoint(new Vector3(marks[i].x,markHeight,marks[i].y));
+            if (i>=corners || !CanMark || !reference)
+            {
+                dots[i].gameObject.SetActive(false);
+                continue;
+            }
+            var point = view.WorldToScreenPoint(WorldMark(marks[i]));
             dots[i].gameObject.SetActive(!board && i<corners && point.z>0);
             dots[i].position = point;
         }
@@ -152,14 +200,14 @@ public sealed partial class SpaceMissionArPrototype
 
     AimInfo ScanNow()
     {
-        if (!Ready || !view || !raycasts)
+        if (!CanMark || !view || !raycasts)
             return AimInfo.Blocked("Подождите, идёт поиск поверхности.", AimTone.Neutral);
         // The first point selects a verified plane. Its estimated boundary can
         // stop short of an actual table edge, especially on dark furniture.
         if (paper && corners > 0 && surface && Usable(surface))
         {
             var ray = view.ScreenPointToRay(AimPixel);
-            var horizontal = new Plane(Vector3.up,-markHeight);
+            var horizontal = new Plane(reference.transform.up,reference.transform.position);
             if (horizontal.Raycast(ray,out float distance) && distance < 1.8f)
             {
                 var point = ray.GetPoint(distance);
@@ -223,12 +271,16 @@ public sealed partial class SpaceMissionArPrototype
     {
         var aim = Scan(true);
         if (!aim.Valid) { ShowStatus(aim.Hint); return; }
-        if (corners == 0) markHeight = aim.Position.y;
+        if (corners == 0 && !StartReference(aim.Position))
+        {
+            ShowStatus("Не удалось привязать контур. Повторите.");
+            return;
+        }
         Debug.Log($"[SpaceMission] mode={(paper ? "manual" : "auto")} point={corners+1} height={markHeight:F4}");
         Vector2[] polygon;
         if (paper)
         {
-            var point = new Vector2(aim.Position.x,aim.Position.z);
+            var point = LocalMark(aim.Position);
             for (int i=0; i<corners; i++)
                 if (Vector2.Distance(point,marks[i]) < .025f)
                 { ShowStatus("Точки слишком близко."); return; }
@@ -244,10 +296,10 @@ public sealed partial class SpaceMissionArPrototype
             for (int i=0; i<polygon.Length; i++)
             {
                 var world = surface.transform.TransformPoint(new Vector3(boundary[i].x,0,boundary[i].y));
-                polygon[i] = new Vector2(world.x,world.z);
+                polygon[i] = LocalMark(world);
             }
         }
-        try { field = StationField.Fit(polygon,markHeight,paper,ReadLayout()); }
+        try { field = StationField.Fit(polygon,0,paper,ReadLayout()); }
         catch (System.Exception ex)
         {
             Debug.LogWarning($"[SpaceMission] invalid layout: {ex.Message}");
@@ -258,7 +310,7 @@ public sealed partial class SpaceMissionArPrototype
         }
         if (field == null)
         {
-            if (paper) corners--;
+            if (paper) corners--; else ForgetReference();
             RefreshPaperUI();
             ShowStatus("Расширьте контур. Прогресс сохранён.");
             return;
@@ -270,8 +322,7 @@ public sealed partial class SpaceMissionArPrototype
     void BuildDraft()
     {
         draft = new GameObject("Station grid",typeof(MeshFilter),typeof(MeshRenderer));
-        draft.transform.SetPositionAndRotation(field.Center,
-            Quaternion.LookRotation(Vector3.Cross(field.Right,Vector3.up),Vector3.up));
+        UpdateOutline();
         var vertices = new System.Collections.Generic.List<Vector3>();
         var indices = new System.Collections.Generic.List<int>();
         var colors = new System.Collections.Generic.List<Color>();
@@ -336,6 +387,7 @@ public sealed partial class SpaceMissionArPrototype
                 ShowStatus("Привязка не удалась. Повторите.");
                 return;
             }
+            ForgetReference();
             board = draft;
             draft = null;
             board.transform.SetParent(anchor.transform,false);

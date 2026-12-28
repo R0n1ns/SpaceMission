@@ -157,7 +157,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
             trackingSince = -1;
             candidate = null;
             history.Reset();
-            if (!board) surface = null;
+            if (!board && !HasOutline) surface = null;
         }
         else if (trackingSince < 0) trackingSince = Time.unscaledTime;
     }
@@ -196,7 +196,8 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
     void OnDisable()
     {
-        if (!bound) { solving = false; ClearFrame(); if (modeText) RefreshPaperUI(); }
+        if (draft) draft.SetActive(false);
+        foreach (var dot in dots) if (dot) dot.gameObject.SetActive(false);
         ShowSurface(null);
         trackingSince = -1;
         candidate = null;
@@ -394,14 +395,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         LogArState();
         GuardSession();
         UpdateTracking();
-        if (!board && !solving && (corners > 0 || draft) &&
-            (!Ready || !surface || !Usable(surface) || Mathf.Abs(surface.center.y-markHeight) > .008f))
-        {
-            ClearFrame();
-            nextScan = 0;
-            RefreshPaperUI();
-            ShowStatus("Плоскость изменилась. Отметьте область заново.");
-        }
+        UpdateOutline();
         if (bound && (!anchor || !board || !Ready))
         {
             if (lostSince < 0) lostSince = Time.unscaledTime;
@@ -447,7 +441,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
             nextProbe = Time.unscaledTime + 1f;
             var cameraPose = view.transform;
             string field = anchor ? $"anchor={anchor.trackableId}/{anchor.trackingState} center={stationOrigin:F4} rot={stationRotation:F4} screen={view.WorldToScreenPoint(stationOrigin)} edge={view.WorldToScreenPoint(CellPosition(Vector2Int.right))} step={CellSize:F4}" : "scanning";
-            Debug.Log($"[SpaceMission] t={Time.unscaledTime:F3} plane={surface?.trackableId} camera={cameraPose.position:F4} rot={cameraPose.rotation:F4} rssMB={residentMb} age={Time.realtimeSinceStartup-lastFrame:F3} samples={history.Samples} travel={history.Travel:F3} planeY={surface?.center.y:F4} {field}");
+            Debug.Log($"[SpaceMission] t={Time.unscaledTime:F3} plane={surface?.trackableId} camera={cameraPose.position:F4} rot={cameraPose.rotation:F4} rssMB={residentMb} age={Time.realtimeSinceStartup-lastFrame:F3} corners={corners} ref={reference?.trackingState} samples={history.Samples} travel={history.Travel:F3} planeY={surface?.center.y:F4} {field}");
         }
         var state = ARSession.state;
         int planeCount = planes != null ? planes.trackables.count : -1;
@@ -505,6 +499,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         if (solving || (preview && (paper || board))) return;
         if (!preview && !board)
         {
+            if (!CanMark) return;
             if (draft)
             {
                 if (dragging && paper)
@@ -521,10 +516,10 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
                 }
                 else if (!dragging && Ready && surface && Usable(surface))
                 {
-                    var screen = view.WorldToScreenPoint(field.Center);
-                    if (screen.z <= 0 || !Screen.safeArea.Contains(screen) || !CenterOnSurface(screen,field.Center))
+                    var screen = view.WorldToScreenPoint(draft.transform.position);
+                    if (screen.z <= 0 || !Screen.safeArea.Contains(screen) || !CenterOnSurface(screen,draft.transform.position))
                         ShowStatus("Центр вне плоскости. Измените контур.");
-                    else LockBoard(field.Center,field.Right);
+                    else LockBoard(draft.transform.position,draft.transform.right);
                 }
                 return;
             }
@@ -607,6 +602,8 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         if (pausedAR) return AimInfo.Blocked(lowMemory || residentMb >= 1800 ?
             "Мало памяти. Закройте лишние приложения." :
             "Сбой слежения. Наведите на детали и повторите.", AimTone.Warning);
+        if (HasOutline && !CanMark)
+            return AimInfo.Blocked("Точки сохранены. Верните стол в кадр.", AimTone.Warning);
         if (ARSession.state != ARSessionState.SessionTracking)
             return AimInfo.Blocked(SessionHint(ARSession.state), AimTone.Neutral);
         if (board) return PaperAim();
@@ -696,7 +693,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
     void Undo()
     {
-        if (solving || (board && !Ready)) return;
+        if (pausedAR || solving || (board && !Ready)) return;
         if (draft && !paper) { ClearFrame(); RefreshPaperUI(); return; }
         if (paper && !board && corners > 0)
         {
