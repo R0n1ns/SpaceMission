@@ -19,7 +19,7 @@ while ((Get-Date) -lt $deadline) {
     }
     # Keep only application diagnostic lines. Logcat timestamps have millisecond resolution.
     $lines = & $Adb logcat -d --pid=$gamePid -v epoch -t 1500 |
-        Where-Object { $_ -match '\[SpaceMission\]|VIO frequency low|IMU buffer|InputUpdateType.None|OutOfMemory|FATAL EXCEPTION' }
+        Where-Object { $_ -match '\[SpaceMission\]|VIO frequency low|FEATURE_DSP_CAM_IMU_DESYNC|IMU buffer|InputUpdateType.None|OutOfMemory|FATAL EXCEPTION' }
     $previous = $last
     $fresh = foreach ($line in $lines) {
         $stamp = ($line.Trim() -split '\s+',2)[0]
@@ -34,5 +34,5 @@ while ((Get-Date) -lt $deadline) {
     }
     Start-Sleep -Seconds 2
 }
-Get-Content -LiteralPath $path | Select-String 'mode=|anchor cell=|pause rssMB=|VIO frequency low|IMU buffer|InputUpdateType.None' |
+Get-Content -LiteralPath $path | Select-String 'mode=|anchor cell=|pause rssMB=|VIO frequency low|FEATURE_DSP_CAM_IMU_DESYNC|IMU buffer|InputUpdateType.None' |
     Group-Object { $_.Matches[0].Value } | Select-Object Name,Count
