@@ -25,6 +25,23 @@ static class GridChecks
         Check(!history.Observe(false,4f,Vector3.right,.73f) && history.Samples==1,"changed plane");
         Check(SurfaceHistory.PoseJump(.531f,4.99f),"recorded tracking jump");
         Check(!SurfaceHistory.PoseJump(.1f,.12f),"normal motion");
+        history.Reset();
+        for (int i=0;i<20;i++)
+        {
+            bool valid=history.Observe(true,i*.1f,Vector3.right*(.01f*i),i%2==0 ? .7f : .76f);
+            Check(!valid,"alternating floor and table must not confirm");
+        }
+        history.Reset();
+        bool confirmed=false;
+        for (int i=0;i<20;i++)
+        {
+            bool outlier=i==4 || i==10 || i==14;
+            confirmed=history.Observe(true,i*.1f,Vector3.right*(.005f*i),outlier ? .85f : .7f);
+            if (outlier) Check(!confirmed,"current outlier must block placement");
+        }
+        Check(confirmed,"recover after intermittent height errors");
+        for (int i=20;i<90;i++) history.Observe(true,i*.1f,Vector3.right*.095f,.7f);
+        Check(history.Travel<.001f,"expire old movement");
         Console.WriteLine("PASS: plane history and pose discontinuity");
         Vector2[] corners = { new(0,0),new(.7f,0),new(.7f,.5f),new(0,.5f) };
         void Permute(int index)
