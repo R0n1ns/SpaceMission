@@ -15,9 +15,10 @@ static class GridChecks
         for (int i=0; i<16; i++)
             Check(!history.Observe(true,i*.1f,Vector3.up*i*.03f,.7f),"vertical motion alone");
         Check(history.Observe(true,1.6f,Vector3.right*.14f,.701f),"lateral observation");
-        Check(!history.Observe(true,1.7f,Vector3.zero,.73f) && history.Samples==1,"height jump");
-        Check(!history.Observe(true,2.4f,Vector3.right,.73f) && history.Samples==1,"stale hit");
-        Check(!history.Observe(false,2.5f,Vector3.right,.73f) && history.Samples==1,"changed plane");
+        Check(!history.Observe(true,1.7f,Vector3.zero,.73f) && history.Samples>1,"reject outlier without losing progress");
+        Check(history.Observe(true,2.4f,Vector3.right*.08f,.7f),"brief gap after outlier");
+        Check(!history.Observe(true,3.8f,Vector3.right,.7f) && history.Samples==1,"stale hit");
+        Check(!history.Observe(false,4f,Vector3.right,.73f) && history.Samples==1,"changed plane");
         Check(SurfaceHistory.PoseJump(.531f,4.99f),"recorded tracking jump");
         Check(!SurfaceHistory.PoseJump(.1f,.12f),"normal motion");
         Console.WriteLine("PASS: plane history and pose discontinuity");

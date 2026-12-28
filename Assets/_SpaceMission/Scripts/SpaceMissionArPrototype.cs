@@ -156,6 +156,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         {
             trackingSince = -1;
             candidate = null;
+            history.Reset();
             if (!board) surface = null;
         }
         else if (trackingSince < 0) trackingSince = Time.unscaledTime;
@@ -175,7 +176,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
 
     bool ConfirmSurface(ARPlane hit, Vector3 point)
     {
-        bool stable = history.Observe(hit == candidate,Time.unscaledTime,view.transform.position,point.y);
+        bool stable = history.Observe(hit == ParentPlane(candidate),Time.unscaledTime,view.transform.position,point.y);
         candidate = hit;
         if (!stable) return false;
         surface = hit;
@@ -731,6 +732,7 @@ public sealed partial class SpaceMissionArPrototype : MonoBehaviour
         if (board) board.SetActive(false);
         board = null;
         surface = candidate = null;
+        history.Reset();
         if (anchor) Destroy(anchor.gameObject);
         anchor = null;
         previewStation = false;

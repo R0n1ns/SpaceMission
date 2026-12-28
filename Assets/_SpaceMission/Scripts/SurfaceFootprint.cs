@@ -24,28 +24,49 @@ internal sealed class SurfaceHistory
 {
     internal int Samples { get; private set; }
     internal float Travel { get; private set; }
-    float start, last, elevation;
-    Vector3 origin;
+    internal const float RequiredTravel = .07f;
+    readonly (float time, Vector3 eye, float y)[] window = new (float,Vector3,float)[40];
+    readonly float[] heights = new float[40];
+
+    internal void Reset()
+    {
+        Samples = 0;
+        Travel = 0;
+    }
 
     internal static bool PoseJump(float elapsed,float distance) =>
         elapsed >= 0 && distance > .12f+3f*elapsed;
 
     internal bool Observe(bool same,float now,Vector3 eye,float height)
     {
-        if (!same || Samples == 0 || now-last > .45f || Mathf.Abs(elevation-height) > .008f)
+        if (!same || (Samples>0 && now-window[Samples-1].time>1.25f)) Reset();
+        int skip = 0;
+        while (skip < Samples && (Samples-skip >= window.Length || now-window[skip].time > 3)) skip++;
+        if (skip>0)
         {
-            start = last = now;
-            elevation = height;
-            origin = eye;
-            Travel = 0;
-            Samples = 1;
-            return false;
+            Samples -= skip;
+            System.Array.Copy(window,skip,window,0,Samples);
         }
-        if (now > last) Samples++;
-        last = now;
-        var delta = eye-origin;
-        delta.y = 0;
-        Travel = Mathf.Max(Travel,delta.magnitude);
-        return Samples >= 8 && now-start >= 1.2f && Travel >= .12f;
+        if (Samples == 0 || now-window[Samples-1].time >= .06f)
+            window[Samples++] = (now,eye,height);
+
+        for (int i=0;i<Samples;i++) heights[i]=window[i].y;
+        System.Array.Sort(heights,0,Samples);
+        float median = heights[Samples/2];
+        int good = 0;
+        Travel = 0;
+        float start = now;
+        Vector3 origin = default;
+        for (int i=0;i<Samples;i++)
+        {
+            var sample = window[i];
+            if (Mathf.Abs(sample.y-median) > .008f) continue;
+            if (good++ == 0) { start=sample.time; origin=sample.eye; }
+            var delta = sample.eye-origin;
+            delta.y=0;
+            Travel=Mathf.Max(Travel,delta.magnitude);
+        }
+        return Mathf.Abs(height-median)<=.008f && good>=8 && good*4>=Samples*3 &&
+            now-start>=1f && Travel>=RequiredTravel;
     }
 }
